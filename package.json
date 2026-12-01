@@ -1,0 +1,125 @@
+{
+  "name": "chord-remote",
+  "productName": "Chord Remote",
+  "version": "0.1.0",
+  "description": "Control a practice video with chords and slides played on your instrument",
+  "homepage": "https://github.com/gflatmaj7onaflat/chord-remote",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gflatmaj7onaflat/chord-remote.git"
+  },
+  "private": true,
+  "license": "UNLICENSED",
+  "author": {
+    "name": "gflatmaj7onaflat",
+    "email": "342087271+gflatmaj7onaflat@users.noreply.github.com"
+  },
+  "main": "desktop/main.js",
+  "desktopName": "chord-remote.desktop",
+  "scripts": {
+    "build": "node build.js",
+    "start": "node build.js && electron .",
+    "dist": "node build.js && electron-builder --publish never",
+    "dist:linux": "node build.js && electron-builder --linux --publish never",
+    "dist:win": "node build.js && electron-builder --win --publish never",
+    "dist:mac": "node build.js && electron-builder --mac --publish never",
+    "icons": "python3 tools/make-icons.py",
+    "serve": "./serve.sh",
+    "test": "node test/run.js --n 10",
+    "test:teach": "node test/teach.js"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.chordremote.desktop",
+    "productName": "Chord Remote",
+    "artifactName": "chord-remote-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "desktop/build"
+    },
+    "files": [
+      "desktop/**/*",
+      "!desktop/build/**",
+      "app/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "pacman",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "executableName": "chord-remote",
+      "category": "AudioVideo;Audio;Music",
+      "synopsis": "Control a practice video with chords and slides played on your instrument",
+      "desktop": {
+        "entry": {
+          "Keywords": "practice;video;youtube;loop;bass;guitar;transcribe;"
+        }
+      },
+      "icon": "desktop/build/icons"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "chord-remote-${version}-windows-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "chord-remote-${version}-windows-portable.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.music",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Chord Remote listens to your instrument to recognise the chords and slides that control the video."
+      }
+    },
+    "pacman": {
+      "depends": [
+        "gtk3",
+        "nss",
+        "alsa-lib",
+        "libpulse",
+        "xdg-utils"
+      ]
+    }
+  }
+}

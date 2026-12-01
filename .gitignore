@@ -1,0 +1,6 @@
+node_modules/
+dist/
+app/
+e2e/
+__pycache__/
+*.pyc
