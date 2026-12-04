@@ -65,10 +65,10 @@
       ],
       "executableName": "chord-remote",
       "category": "AudioVideo;Audio;Music",
-      "synopsis": "Control a practice video with chords and slides played on your instrument",
+      "synopsis": "Slow-down, looping and transcription player you can control from your instrument",
       "desktop": {
         "entry": {
-          "Keywords": "practice;video;youtube;loop;bass;guitar;transcribe;"
+          "Keywords": "practice;video;youtube;loop;bass;guitar;transcribe;transcription;slowdown;tempo;pitch;"
         }
       },
       "icon": "desktop/build/icons"
