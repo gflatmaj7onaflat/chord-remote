@@ -4,7 +4,7 @@
 // http origin (they refuse pages opened from disk), and 127.0.0.1 counts as a secure origin, so the
 // microphone works. The port is fixed because settings are stored per address.
 'use strict';
-const { app, BrowserWindow, session, shell, systemPreferences } = require('electron');
+const { app, BrowserWindow, session, shell, systemPreferences, ipcMain, dialog } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -14,6 +14,11 @@ const ROOT = path.join(__dirname, '..', 'app');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+};
+const MEDIA_TYPES = {
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg',
+  '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
 };
 
 app.setName('Chord Remote');
@@ -68,6 +73,68 @@ function allowPermissions() {
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin) =>
     (permission === 'media' && originOf(requestingOrigin) === appOrigin) || permission === 'fullscreen');
 }
+
+// ------------------------------------------------------------------ projects
+// The page never names arbitrary paths to read or write. It can save to a path that a native dialog
+// produced (or a project it opened), and it can ask for the recording named inside a project file.
+const projectPaths = new Set();
+function fromApp(e) { return e && e.senderFrame && originOf(e.senderFrame.url) === appOrigin; }
+
+ipcMain.handle('project:save', async (e, text, opts) => {
+  if (!fromApp(e) || typeof text !== 'string' || text.length > 20e6) return null;
+  let target = opts && typeof opts.path === 'string' && projectPaths.has(opts.path) ? opts.path : null;
+  if (!target) {
+    const name = String((opts && opts.suggestedName) || 'Untitled.chordremote').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120);
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Save project', defaultPath: path.join(app.getPath('music'), name),
+      filters: [{ name: 'Chord Remote project', extensions: ['chordremote'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    target = r.filePath.endsWith('.chordremote') ? r.filePath : r.filePath + '.chordremote';
+  }
+  await fs.promises.writeFile(target, text, 'utf8');
+  projectPaths.add(target);
+  return { path: target };
+});
+
+ipcMain.handle('project:media', async (e, projectPath) => {
+  if (!fromApp(e) || !/\.chordremote$/i.test(projectPath) || !path.isAbsolute(projectPath)) return null;
+  let proj;
+  try { proj = JSON.parse(await fs.promises.readFile(projectPath, 'utf8')); } catch (err) { return null; }
+  if (!proj || proj.app !== 'Chord Remote' || !proj.media || proj.media.kind !== 'file') return null;
+  projectPaths.add(projectPath);
+  const name = path.basename(String(proj.media.name || ''));
+  // where the project says, then next to the project (for projects moved together with their audio)
+  const candidates = [proj.media.path, name && path.join(path.dirname(projectPath), name)].filter((p) => typeof p === 'string' && path.isAbsolute(p));
+  for (const p of candidates) {
+    try {
+      const st = await fs.promises.stat(p);
+      if (!st.isFile() || st.size > 2e9) continue;
+      const bytes = await fs.promises.readFile(p);
+      return { name: path.basename(p), path: p, type: MEDIA_TYPES[path.extname(p).toLowerCase()] || '', bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length) };
+    } catch (err) { /* try the next place */ }
+  }
+  return { missing: true };
+});
+
+// exported audio goes where the user picks; recordings are kept in Music/Chord Remote recordings
+ipcMain.handle('audio:save', async (e, bytes, opts) => {
+  if (!fromApp(e) || !(bytes instanceof Uint8Array) || bytes.length > 2e9) return null;
+  const name = String((opts && opts.name) || 'Chord Remote.wav').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150);
+  let target;
+  if (opts && opts.auto) {
+    const dir = path.join(app.getPath('music'), 'Chord Remote recordings');
+    await fs.promises.mkdir(dir, { recursive: true });
+    target = path.join(dir, name);
+    for (let i = 2; fs.existsSync(target); i++) target = path.join(dir, name.replace(/(\.wav)?$/i, ` (${i}).wav`));
+  } else {
+    const r = await dialog.showSaveDialog(win, { title: 'Export audio', defaultPath: path.join(app.getPath('music'), name), filters: [{ name: 'WAV audio', extensions: ['wav'] }] });
+    if (r.canceled || !r.filePath) return null;
+    target = /\.wav$/i.test(r.filePath) ? r.filePath : r.filePath + '.wav';
+  }
+  await fs.promises.writeFile(target, bytes);
+  return { path: target };
+});
 
 function createWindow() {
   win = new BrowserWindow({

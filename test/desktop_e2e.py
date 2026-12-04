@@ -8,11 +8,12 @@
 # (without NO_CLEANUP the second-launch check deletes the running copy's files).
 import asyncio, json, os, subprocess, sys, time, urllib.request
 from playwright.async_api import async_playwright
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from e2e import run_gestures
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.environ.get('APP', os.path.join(ROOT, 'dist/linux-unpacked/chord-remote'))
 WAV = os.path.join(ROOT, 'e2e/performance.wav')
-VID = os.path.join(ROOT, 'e2e/test-video.mp4')
 PORT = 9333
 FLAGS = ['--remote-debugging-port=%d' % PORT, '--use-fake-device-for-media-stream',
          '--use-file-for-fake-audio-capture=' + WAV]
@@ -34,8 +35,8 @@ def wait_for_devtools(timeout=20):
 async def main():
     app = subprocess.Popen([APP] + FLAGS, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     failures = []
-    def check(ok, what):
-        print(('  ok   ' if ok else '  FAIL ') + what)
+    def check(ok, what, detail=''):
+        print(('  ok   ' if ok else '  FAIL ') + what + (('  [' + str(detail) + ']') if detail != '' else ''))
         if not ok:
             failures.append(what)
     try:
@@ -56,7 +57,7 @@ async def main():
             errors = []
             page.on('pageerror', lambda e: errors.append(str(e)))
             page.on('console', lambda m: errors.append('console: ' + m.text) if m.type == 'error' else None)
-            await page.wait_for_selector('#listen')
+            await page.wait_for_selector('#listen', state='attached')
             env = await page.evaluate('''async () => ({ url: location.href, desktop: window.chordRemoteDesktop,
                 install: document.querySelector('#install').hidden, ua: navigator.userAgent,
                 sw: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).length : 0,
@@ -78,35 +79,45 @@ async def main():
             check(app.poll() is None, 'first window still running')
 
             await page.screenshot(path=os.path.join(ROOT, 'e2e/desktop-empty.png'))
-            await page.set_input_files('#file', VID)
-            await page.wait_for_timeout(500)
-            await page.click('#listen')
-            t0 = time.time()
-            await page.evaluate('window.__chordRemote.player.play()')
-            fired, last_log, final = [], 0, None
-            while time.time() - t0 < 27.5:
-                st = await page.evaluate('''() => { const c = window.__chordRemote, v = document.querySelector('video');
-                    return { paused: v.paused, t: +v.currentTime.toFixed(2), rate: v.playbackRate,
-                             loop: [c.loop.a, c.loop.b].map(x => x == null ? null : +x.toFixed(2)), log: c.log.length,
-                             last: c.log[0] ? c.log[0].g + ': ' + c.log[0].result + ' (' + c.log[0].heard + ')' : '',
-                             running: c.audio.running, device: (document.querySelector('#device') || {}).value }; }''')
-                st['wall'] = round(time.time() - t0, 2)
-                final = st
-                if st['log'] > last_log:
-                    last_log = st['log']
-                    fired.append(st['last'])
-                    print(f"{st['wall']:6.2f}s  {st['last']:<60} paused={st['paused']} t={st['t']} rate={st['rate']} loop={st['loop']}")
-                    if st['log'] == 5:
-                        await page.wait_for_timeout(120)
-                        await page.screenshot(path=os.path.join(ROOT, 'e2e/desktop-fire-5.png'))
+            fails = await run_gestures(page, 'desktop')
+            for f in fails: failures.append(f)
+            # pick the file the way a native dialog does (Playwright's own upload sends bytes, not a path)
+            cdp = await page.context.new_cdp_session(page)
+            docnode = await cdp.send('DOM.getDocument')
+            node = await cdp.send('DOM.querySelector', {'nodeId': docnode['root']['nodeId'], 'selector': '#file'})
+            await cdp.send('DOM.setFileInputFiles', {'nodeId': node['nodeId'], 'files': [os.path.join(ROOT, 'e2e/song.mp4')]})
+            await page.wait_for_timeout(2500)
+            media = await page.evaluate('() => window.__chordRemote.app.media')
+            check(bool(media and media.get('path')) and media['path'].endswith('song.mp4'), 'the app knows where an opened file lives (for projects)', media and media.get('path'))
+            # a project file next to its recording opens the recording through the app
+            proj = os.path.join(ROOT, 'e2e/desktop-test.chordremote')
+            with open(proj, 'w') as f:
+                json.dump({'app': 'Chord Remote', 'format': 1, 'media': {'kind': 'file', 'name': 'song.mp4', 'path': '/nowhere/song.mp4'}, 'doc': {'markers': [{'t': 2, 'type': 'S', 'label': 'Intro'}]}}, f)
+            r = await page.evaluate('async (p) => { const r = await window.chordRemoteDesktop.readProjectMedia(p); return r && { name: r.name, path: r.path, n: r.bytes ? r.bytes.byteLength : 0, missing: r.missing }; }', proj)
+            check(bool(r and r.get('n', 0) > 100000 and r.get('name') == 'song.mp4'), 'a project finds its recording beside it when the saved path is gone', r)
+            bad = await page.evaluate('async () => window.chordRemoteDesktop.readProjectMedia("/etc/passwd")')
+            check(bad is None, 'only .chordremote project files can be asked for their recording', bad)
+            os.remove(proj)
+            # record a moment from the (fake) input: the take is kept as a WAV in Music/Chord Remote recordings
+            await page.click('#recordBtn')
+            await page.wait_for_selector('#pop [data-ok]:not([disabled])', timeout=8000)
+            await page.click('#pop [data-ok]')
+            await page.wait_for_timeout(1600)
+            await page.click('#recordBtn')
+            m = None
+            for _ in range(50):
                 await page.wait_for_timeout(200)
-            check(final and final['running'], 'microphone opened through the app\'s permission handler')
-            want = ['Augmented', 'Sus chord', 'Gliss down', 'Gliss up', 'Diminished', 'Diminished', 'Semitone']
-            # the log is newest-first and we took its newest entry each time, so 'fired' is in firing order
-            got = [f.split(':')[0] for f in fired]
-            check(got == want, 'gestures in order: ' + ', '.join(got))
+                m = await page.evaluate('() => window.__chordRemote.app.media')
+                if m and m.get('name', '').startswith('Recording'):
+                    break
+            path = m and m.get('path')
+            check(bool(path) and os.path.isfile(path) and 'Chord Remote recordings' in path and os.path.getsize(path) > 100000,
+                  'a recording is saved as a WAV file in Music/Chord Remote recordings', path)
+            if path and os.path.isfile(path):
+                os.remove(path)
+            bad = await page.evaluate('async () => window.chordRemoteDesktop.saveAudio("not audio", { auto: true })')
+            check(bad is None, 'saving audio only accepts audio bytes', bad)
             check(not errors, 'no page errors' + ('' if not errors else ': ' + '; '.join(errors[:3])))
-            print('final:', json.dumps(final))
             await browser.close()
     finally:
         app.terminate()

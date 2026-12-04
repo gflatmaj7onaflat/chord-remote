@@ -1,8 +1,8 @@
 {
   "name": "chord-remote",
   "productName": "Chord Remote",
-  "version": "0.1.0",
-  "description": "Control a practice video with chords and slides played on your instrument",
+  "version": "0.2.0",
+  "description": "Slow-down, looping and transcription player you can control with chords and slides played on your instrument",
   "homepage": "https://github.com/gflatmaj7onaflat/chord-remote",
   "repository": {
     "type": "git",
@@ -30,7 +30,9 @@
   },
   "devDependencies": {
     "electron": "^45.5.0",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "signalsmith-stretch": "^1.3.2"
   },
   "build": {
     "appId": "app.chordremote.desktop",

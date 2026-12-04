@@ -1,6 +1,6 @@
 # Chord Remote
 
-A hands-free practice-video controller, like a Vidami, where the switches are things you play: an augmented triad pauses, a sus chord like F/G plays, a slide down jumps back 5 seconds, a slide up jumps forward. Your instrument goes into the audio interface as usual; the app listens to that input and drives a YouTube video or a video file.
+A practice and transcription player in the spirit of Transcribe!: slow a recording down without changing its pitch, shift it into another key or tuning, mark its sections, measures and beats on the waveform, loop the hard bits, pull a part out with the EQ or the karaoke mix, and see which notes and chords are sounding. It adds one thing of its own: hands-free control from your instrument. An augmented triad pauses, a sus chord like F/G plays, a slide down jumps back, a slide up jumps forward, so the footswitches are things you play.
 
 ## Install
 
@@ -11,7 +11,7 @@ Download the file for your system from the repository's **Releases** page (or wi
 - **Windows:** `chord-remote-*-windows-setup.exe` installs for your user without admin rights; the `-portable.exe` runs straight from wherever you put it. The builds aren't code-signed, so SmartScreen warns the first time: **More info → Run anyway**.
 - **macOS:** open the `-mac-arm64.dmg` (Apple silicon) or `-mac-x64.dmg` (Intel) and drag Chord Remote to Applications. It isn't notarized, so the first open is blocked: go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS calls the app damaged instead, run `xattr -dr com.apple.quarantine "/Applications/Chord Remote.app"`. macOS asks for microphone access the first time you press Start listening.
 
-The desktop app keeps its own settings and taught voicings, separate from the browser version.
+The desktop app keeps its own settings, taught voicings and per-recording work, separate from the browser version.
 
 ### Or run it in a browser
 
@@ -23,13 +23,37 @@ The desktop app keeps its own settings and taught voicings, separate from the br
 
 **Install it as a web app.** With the page open from `serve.sh`, click **Install app** in the header (or the install icon at the right end of Chromium's address bar). Chord Remote then gets its own window and an entry in your app launcher. It keeps a copy of itself, so after that it starts without `serve.sh` running; you only need the server again to update. Keep port 8000: settings are stored per address, so a different port starts from defaults.
 
-## First start
+## The track screen
+
+Open an audio or video file (**Open…**, or drop it anywhere on the window), or paste a YouTube link. Files get everything below. YouTube doesn't let apps read its audio, so a YouTube video gets the speed presets, loops, markers, notes and gestures but no waveform, pitch, EQ, mix or note guessing; open the recording as a file for those.
+
+**Speed and pitch.** 5–200 % speed with the pitch kept, ±36 semitones and ±50 cents of fine tuning, all at once if you like (Fx → Speed and Tuning, or the toolbar). **Find tuning** measures how far the recording sits from A = 440 and can retune playback to match your instrument. A reference tone plays any note.
+
+**Waveform and markers.** S, M and B drop section, measure and beat markers at the playhead, while it plays or not. Sections are lettered and measures numbered; beats in between are filled in from each measure's beat count (click a marker to rename it or change its beats). Double-click the waveform to select from one mark to the next, drag to select anything, and the selection loops. The status bar shows the measure, beat, section and the tempo each measure implies. Ctrl+T adds a text note. Ctrl+Z undoes.
+
+**Loops.** Fx → Loops stores the selection as a named loop and positions you want to return to.
+
+**Spectrum, notes and chords.** The pane under the waveform shows the spectrum of the selection (or of the last half second while playing) over a piano keyboard, the notes it hears and its best guesses at the chord, spelled the way the chord is written. **Notes** draws a piano roll of the whole recording. Note names follow the pitch shift, and Fx → Tuning can name them for B♭, E♭ and F instruments or for guitar and bass as written. Click a key to hear it.
+
+**EQ and mix.** Fx → EQ is a 31-band graphic EQ (+12 to −30 dB) with presets such as **Bass alone**. Fx → Mix plays one channel on both speakers, a blend of the two, or **Karaoke**, which cancels what's panned to the centre (usually the lead vocal); Shift+L, Shift+C and Shift+R pick left, centre and right, Shift+S goes back to stereo, Shift+K toggles karaoke.
+
+**Export and record.** **Export** saves the selection or the whole track as a WAV, with the speed, pitch, mix and EQ you're hearing. **Record** takes a new track from any input (the desktop app keeps takes in Music/Chord Remote recordings).
+
+**Projects.** Markers, loops, notes and settings are saved for each recording automatically and come back when you open it again. **Save** (Ctrl+S) writes them to a `.chordremote` file you can move or share; opening one finds its recording again (the desktop app looks where it was and beside the project; the browser asks you to pick it).
+
+**Keys.** The defaults follow Transcribe!: Space play/pause, Enter play the selection, Z play while held, ← → skip, Home/End, [ ] beats, Ctrl+[ ] measures, Alt+[ ] sections, Ctrl+1/2/4 speed 100/50/25 %, Ctrl+↑↓ speed, Alt+↑↓ pitch, Ctrl+← → zoom, L loop A–B, Ctrl+L loop on/off, Ctrl+M select measure, F effects. Every key can be changed in Settings, where you can also pick the output device.
+
+## Footswitches
+
+The **Footswitches** tab sets up the gestures: input, level and noise gate, what each gesture does, detection settings and teaching your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires.
+
+### First start
 
 Press **Start listening** and keep your hands off the strings for a second and a half while it measures the noise. The first time, the app picks an audio interface over a built-in mic if it finds one. On a Scarlett Solo the instrument jack is **Input 1**; if the signal turns up on the other input, the app offers to switch.
 
 The noise gate (the red tick on the level meter) sits 6 dB above that hands-off measurement, so the hum of a passive bass with your hands off counts as silence. **Measure noise** repeats the measurement; dragging the gate slider fixes the gate where you put it, and ticking **Auto gate** hands it back.
 
-## Default gestures
+### Default gestures
 
 Every gesture can be remapped (or switched off) from the menu under its footswitch. Clicking a footswitch runs its action, which is handy for testing.
 
@@ -42,9 +66,9 @@ Every gesture can be remapped (or switched off) from the menu under its footswit
 | Diminished | dim triad or dim7 | Loop A–B: start, end, clear |
 | Semitone cluster | two notes a semitone apart, struck together | Next speed (100 → 75 → 50 → 35 → 20 %) |
 
-Keyboard: Space play/pause, ← → skip, L loop, S speed.
+Other actions to map them to include half speed, back to the start, the next or previous section or measure, and looping the current measure or section.
 
-## Playing gestures so they register (and ordinary playing doesn't)
+### Playing gestures so they register (and ordinary playing doesn't)
 
 - **Mute the strings first.** A gesture only counts if about 150 ms of silence comes right before it. This is the main thing that stops ordinary playing along with the video from triggering anything; you can change the time or turn it off in Settings.
 - **Strike it fresh and let it ring** for a moment. Each pluck or strum can trigger at most one command, and it has to be recognised within 0.65 s of the pluck; a chord strummed into one that's still ringing doesn't count.
@@ -58,7 +82,11 @@ If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant cho
 
 ## How it works
 
-`src/engine.js` (no dependencies, about 3 % of one CPU core) runs every ~21 ms:
+**Playback.** A file is decoded in full and played through [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (a phase-vocoder time-stretch running in an AudioWorklet), then the stereo mix, the EQ and the volume; a video's picture follows the audio. Two changes to the library's web wrapper are applied at build time (`tools/patch-stretch.js`), both measured with test tones: during continuous playback it is fed new input instead of re-seeking every 128 samples, which had put every frequency about 0.4 Hz sharp (14 cents on a low A), and pitch shifts are done by resampling the input and stretching by the matching extra amount, since the library's own transposition came out 4–20 cents sharp on low notes. With both, test tones from 41 Hz to 1 kHz come out within 0.2 cents at every speed and shift tried. Below about 50 % speed the stretch blurs each moment's pitch slightly on purpose, as slow-downs do; shifting up asks it for more stretch, so a big shift up at a low speed blurs a little more.
+
+**Notes and chords.** A Welch-averaged spectrum (16384-point FFT on a half-rate mono copy) is peak-picked, a harmonic sieve guesses the notes (strongest fundamental first, removing its overtones), and the notes' pitch classes are matched against 30 chord types, with slash chords for a foreign bass. Tuning is the circular mean of the peaks' deviation from the A = 440 grid. The piano roll runs the note guesser every 50 ms in a worker.
+
+**Gestures.** `src/engine.js` (no dependencies, about 3 % of one CPU core) runs every ~21 ms:
 
 1. **Level and onsets.** RMS level against a noise gate: 6 dB above the measured hands-off noise, or 10 dB above a floor that drops instantly to any quieter moment and creeps up by at most 0.25 dB/s (so nonstop playing can't drag it into the music), capped at −25 dB. An onset is a jump of 4.5 dB over the loudest of the previous three hops (low chords beat, so their level wobbles); strings struck within 200 ms join the same strum.
 2. **Notes.** A Hann-windowed FFT over at most ~340 ms, restarted just after each pick attack so the click doesn't invent notes; the first look comes 100 ms (bass) or 80 ms (guitar) after the attack. Spectral peaks are interpolated, then a harmonic sieve picks the strongest note that has a real fundamental, removes its partials (keeping any excess above a smooth envelope for other notes) and repeats. A peak below the lowest note found, with its own octave partial present, is added as a quieter bass note, since nothing above can explain it (bright pickups leave the low root's fundamental weak).
@@ -71,9 +99,12 @@ If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant cho
 npm ci                        # once: Electron and electron-builder for the desktop app
 npm start                     # build, then run the desktop app from source
 npm run dist:linux            # dist/: AppImage and pacman package (the pacman one needs bsdtar, from libarchive-tools)
-node build.js                 # src/ -> app/ (page with the engine inlined, typeface, manifest, icons, service worker)
+node build.js                 # src/ -> app/ (bundled script, patched stretch library, typeface, manifest, icons, service worker)
 python3 tools/make-icons.py   # redraw the web app and desktop icons
 node test/run.js --n 10       # synthetic evaluation, bass and guitar (about 2 min per instrument)
+node test/analysis.js         # note, chord and tuning guesses on synthesized chords
+python3 test/track_e2e.py     # the track screen in real Chrome: speed and pitch measured on the output, markers,
+                              # loops, projects, spectrum, EQ, mix, export, recording, video sync (see header for media)
 node test/teach.js            # teaching a voicing
 node test/run-wav.js take.wav bass   # run the engine over your own recording (16-bit WAV)
 node test/trace-chord.js bass bassFinger 43,45,50   # frame-by-frame view of one voicing
@@ -84,12 +115,19 @@ xvfb-run python3 test/desktop_e2e.py   # the packaged Linux app: fake microphone
 
 The desktop app (`desktop/main.js`) is the same page in an Electron window. It serves `app/` from a small web server inside the app on `127.0.0.1:47219`, because YouTube only embeds in pages with a web address and the microphone needs a secure origin, which 127.0.0.1 is. The port is fixed so settings are found again on the next start; if something else holds it, the app still starts, with default settings for that run.
 
-**Releases.** Raise `version` in `package.json`, commit, then tag and push: `git tag v0.1.1 && git push origin main v0.1.1`. The **Desktop builds** workflow builds Linux, Windows and macOS packages and publishes them as a GitHub release. **Run workflow** on the Actions tab builds without publishing; the files are attached to the run.
+**Releases.** Raise `version` in `package.json`, commit, then tag and push: `git tag v0.2.1 && git push origin main v0.2.1`. The **Desktop builds** workflow builds Linux, Windows and macOS packages and publishes them as a GitHub release, with whatever built if one system fails (re-run the failed job to add its file). If the tag doesn't start a run, `gh workflow run release.yml --ref v0.2.1` does. **Run workflow** on a branch builds without publishing; the files are attached to the run, one artifact per package.
 
-`test/synth.js` makes plucked-string audio: pluck- and pickup-position comb filtering, per-harmonic decay, string stiffness, pick noise, 60 Hz hum and hiss. Last full run (12–20 trials per row, several timbres per instrument): on bass every command and every slide registered 100 %, on guitar 92–100 %. There were zero false triggers from 24 kinds of ordinary chords and double stops (including sus2/sus4 triads, F(add9), G9, Gm11 and root+♭7), from 1–2 semitone slides, legato runs, commands played without the silence first, or two minutes of continuous playing per instrument. Ordinary slides of 3–5 semitones right after a rest do trigger (one to three per two minutes of playing in the test streams); that's the price of a minor-third minimum. Very occasionally a quick two-note strum right after a rest reads as a slide. Chords act about 0.2–0.38 s after the strum, slides about 0.1–0.2 s after the slide starts. This is synthetic audio, so expect to adjust Sensitivity and Hold for your real instrument; `run-wav.js` on a recording of yourself is the fastest way to tune.
+`test/synth.js` makes plucked-string audio: pluck- and pickup-position comb filtering, per-harmonic decay, string stiffness, pick noise, 60 Hz hum and hiss. In the latest run (`--n 10`, several timbres per instrument) every command and slide registered every time on bass; on guitar the augmented triad registered 8 times in 10 and everything else every time. Nothing fired from 24 kinds of ordinary chords and double stops (including sus2/sus4 triads, F(add9), G9, Gm11 and root+♭7), from 1–2 semitone slides, legato runs or commands played without the silence first. Two minutes of continuous guitar playing fired nothing; the same on bass produced one stray augmented chord (earlier runs with other random takes produced none). Ordinary slides of 3–5 semitones right after a rest can trigger (none to three per two minutes of playing in the test streams); that's the price of a minor-third minimum. Very occasionally a quick two-note strum right after a rest reads as a slide. Chords act about 0.2–0.4 s after the strum, slides about 0.1–0.2 s after the slide starts. This is synthetic audio, so expect to adjust Sensitivity and Hold for your real instrument; `run-wav.js` on a recording of yourself is the fastest way to tune.
 
 ## Limits
 
-- It controls only the video inside the app. To drive video on other sites, or Spotify and mpv, the engine needs another output. Options are a browser extension, or on Linux, MPRIS commands such as `playerctl play-pause` and `playerctl position 5-` from a small native wrapper.
+- YouTube videos get speed, loops, markers, notes and gestures only (see above), and YouTube rounds speeds to its own steps (25 % to 200 %).
+- Files over about 900 MB open in a simple mode without the waveform, pitch shift or analysis.
+- The gestures control only the player inside the app. To drive video on other sites, or Spotify and mpv, the engine needs another output. Options are a browser extension, or on Linux, MPRIS commands such as `playerctl play-pause` and `playerctl position 5-` from a small native wrapper.
 - Some YouTube videos block embedding; the page says so when that happens.
 - The Linux desktop app and Chrome are tested automatically. The Windows and macOS builds come out of CI without an automated test run; Firefox supports everything the page uses but hasn't been tested.
+
+## Third-party code and fonts
+
+- Signalsmith Stretch 1.3.2, © 2022 Geraint Luff / Signalsmith Audio Ltd., MIT licence (`src/vendor/SignalsmithStretch-LICENSE.txt`); the web wrapper is patched as described above.
+- Archivo, SIL Open Font License 1.1 (`src/fonts/OFL.txt`).

@@ -1,5 +1,13 @@
-// Tells the page it runs inside the desktop app (no browser install button, no offline cache needed).
+// Tells the page it runs inside the desktop app, and gives it the few file operations a web page
+// can't do: remember where an opened file lives, save projects and audio through native dialogs, and
+// open the recording a project refers to.
 'use strict';
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-contextBridge.exposeInMainWorld('chordRemoteDesktop', { platform: process.platform });
+contextBridge.exposeInMainWorld('chordRemoteDesktop', {
+  platform: process.platform,
+  pathForFile: (file) => { try { return webUtils.getPathForFile(file) || null; } catch (e) { return null; } },
+  saveProject: (text, opts) => ipcRenderer.invoke('project:save', String(text), opts || {}),
+  readProjectMedia: (projectPath) => ipcRenderer.invoke('project:media', String(projectPath)),
+  saveAudio: (bytes, opts) => ipcRenderer.invoke('audio:save', bytes, opts || {}),
+});

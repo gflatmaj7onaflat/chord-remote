@@ -1,0 +1,807 @@
+// Chord Remote: a Transcribe!-style practice player whose transport you can also play from your
+// instrument. This file wires the pieces together.
+import { $, $$, Emitter, clamp, esc, fmt, pitchLabel, debounce } from './util.js';
+import { loadSettings, saveSettings, defaultsKeeping } from './store.js';
+import { Doc } from './doc.js';
+import { Player, createOutput, AudioBackend, MediaBackend, YouTubeBackend, loadYouTubeApi, parseYouTube } from './player.js';
+import { decodeAudio, buildPeaks, analysisCopy } from './decode.js';
+import { WaveView, Overview } from './waveview.js';
+import { Popover } from './popover.js';
+import { initFx } from './fx.js';
+import { Shortcuts } from './shortcuts.js';
+import { initFootswitches } from './footswitches.js';
+import { initSpectrum } from './spectrum.js';
+import { flatEq, EQ_FREQS } from './effects.js';
+import { renderAudio, encodeWav } from './audiofile.js';
+import { Recorder } from './record.js';
+import { fingerprint, autoLoad, autoStore, projectText, parseProject, saveProjectFile } from './project.js';
+
+const app = new Emitter();
+app.S = loadSettings();
+app.save = () => saveSettings(app.S);
+app.desktop = window.chordRemoteDesktop || null;
+app.doc = new Doc();
+app.doc.defaultBeats = app.S.beatsPerBar || 4;
+app.player = new Player();
+app.pop = new Popover($('#pop'));
+app.loopOn = true;
+app.media = null;
+app.analysis = null;
+app.projectPath = null; app.projectHandle = null; app.pendingProject = null;
+app.fxState = { eq: { on: true, gains: flatEq() }, mix: { mode: 'stereo', pan: 0, keepLow: true } };
+const S = app.S, P = app.player, doc = app.doc;
+P.setVolume(S.volume || 1);
+
+// ------------------------------------------------------------------- toast
+let toastTimer = 0;
+app.toast = (main, sub) => {
+  const el = $('#toast');
+  el.querySelector('b').textContent = main;
+  el.querySelector('span').textContent = sub || '';
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1500);
+};
+
+// --------------------------------------------------------------- the views
+const view = new WaveView($('#wave'), app);
+const overview = new Overview($('#overview'), app, view);
+app.view = view;
+const video = $('#video'), videobox = $('#videobox'), split = $('#split'), work = $('#work'), empty = $('#empty');
+const WELCOME = empty.innerHTML;
+
+function showEmpty(kind, a, b) {
+  empty.hidden = false;
+  if (kind === 'welcome') empty.innerHTML = WELCOME;
+  else if (kind === 'loading') empty.innerHTML = `<h1>Opening ${esc(a)}…</h1><p>Reading the audio and drawing the waveform.</p>`;
+  else if (kind === 'error') empty.innerHTML = `<h1>${esc(a)}</h1><p>${b}</p><div class="empty-actions"><label class="btn primary" for="file">Open a file</label><span>or paste a YouTube link above.</span></div>`;
+  else if (kind === 'locate') empty.innerHTML = `<h1>Find ${esc(a)}</h1><p>The project ${esc(b)} works on this recording, but it can’t be opened from where the project says it is. Open it and the markers, loops and notes come back.</p><div class="empty-actions"><label class="btn primary" for="file">Locate ${esc(a)}</label><button type="button" id="cancelLocate">Cancel</button></div>`;
+  const g = $('#gotoPedals'); if (g) g.onclick = () => setTab('pedals');
+  const c = $('#cancelLocate'); if (c) c.onclick = () => { app.pendingProject = null; showEmpty('welcome'); };
+}
+function hideEmpty() { empty.hidden = true; }
+
+function showVideo(on, yt) {
+  videobox.hidden = !on; split.hidden = !on;
+  video.hidden = !!yt; $('#ytwrap').hidden = !yt;
+  work.style.setProperty('--video-h', Math.round(clamp(S.videoH || 0.42, 0.15, 0.8) * 100) + '%');
+}
+// drag the bar between video and waveform
+split.addEventListener('pointerdown', (e) => {
+  split.setPointerCapture(e.pointerId); split.classList.add('drag');
+  const r = work.getBoundingClientRect();
+  const move = (ev) => { S.videoH = clamp((ev.clientY - r.top) / r.height, 0.15, 0.8); work.style.setProperty('--video-h', Math.round(S.videoH * 100) + '%'); };
+  const up = () => { split.removeEventListener('pointermove', move); split.removeEventListener('pointerup', up); split.classList.remove('drag'); app.save(); };
+  split.addEventListener('pointermove', move); split.addEventListener('pointerup', up);
+});
+
+// ------------------------------------------------------------------ output
+let outP = null;
+app.output = () => outP || (outP = createOutput().then((out) => { out.effects.set(app.fxState, true); applySink(out); return out; }).catch((e) => { outP = null; throw e; }));
+/** Send playback to the chosen output device (the stretch graph, or the media element in simple mode). */
+function applySink(out) {
+  const id = S.outputDevice || '';
+  if (out && out.ctx.setSinkId && (out.ctx.sinkId || '') !== id) out.ctx.setSinkId(id).catch(() => { if (id) { S.outputDevice = ''; app.save(); out.ctx.setSinkId('').catch(() => {}); } });
+  const v = $('#video');
+  if (v.setSinkId && (v.sinkId || '') !== id) v.setSinkId(id).catch(() => {});
+}
+/** Push the current mix and EQ to the audio graph. live: called while dragging, don't save yet. */
+app.applyEffects = (live) => {
+  if (outP) outP.then((out) => out.effects.set(app.fxState)).catch(() => {});
+  app.emit('effects');
+  if (!live) schedulePersist();
+};
+
+// ------------------------------------------------------------- open media
+let loadToken = 0;
+function closeMedia() {
+  persistNow();
+  P.detach();
+  video.pause();
+  if (video.src) { URL.revokeObjectURL(video.src); video.removeAttribute('src'); video.load(); }
+  $('#ytwrap').innerHTML = '<div id="yt"></div>';
+  showVideo(false);
+  app.media = null; app.mediaFile = null; app.analysis = null; app.projectPath = null; app.projectHandle = null;
+  view.setMedia({ duration: 0 });
+  overview.invalidate();
+  doc.load(null);
+  updateTitle();
+}
+
+async function openFile(file, opts) {
+  if (!file) return;
+  opts = opts || {};
+  if (/\.chordremote$/i.test(file.name)) return openProjectFile(file);
+  const token = ++loadToken;
+  const pending = app.pendingProject;
+  closeMedia();
+  app.pendingProject = pending;
+  showEmpty('loading', file.name);
+  const isVideo = /^video\//.test(file.type) || /\.(mp4|m4v|webm|mov|mkv|ogv|avi)$/i.test(file.name);
+  const path = opts.path || (app.desktop && app.desktop.pathForFile ? app.desktop.pathForFile(file) : null) || null;
+  const media = { kind: 'file', name: file.name, size: file.size, hasVideo: isVideo, path };
+  let backend = null, wave = null;
+  if (file.size < 900e6) {
+    try {
+      const out = await app.output();
+      if (out.ctx.state !== 'running') out.ctx.resume().catch(() => {});
+      const dec = await decodeAudio(file, out.ctx);
+      if (token !== loadToken) return;
+      const peaks = buildPeaks(dec.stereo ? [dec.L, dec.R] : [dec.L]);
+      app.analysis = analysisCopy(dec.L, dec.R, dec.sr);
+      await AudioBackend.load(out, dec.L, dec.R);
+      if (token !== loadToken) return;
+      backend = new AudioBackend(out, { duration: dec.duration }, isVideo ? video : null);
+      wave = { peaks, sr: dec.sr, stereo: dec.stereo, duration: dec.duration };
+    } catch (e) {
+      console.warn('Decoding failed, using simple playback:', e);
+      backend = null;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  if (backend) {
+    if (isVideo) { video.muted = true; video.src = url; showVideo(true, false); } else URL.revokeObjectURL(url);
+  } else {
+    video.muted = false; video.src = url;
+    const ok = await new Promise((res) => {
+      video.onloadedmetadata = () => { video.onloadedmetadata = video.onerror = null; res(true); };
+      video.onerror = () => { video.onloadedmetadata = video.onerror = null; res(false); };
+    });
+    if (token !== loadToken) return;
+    if (!ok) {
+      URL.revokeObjectURL(url); video.removeAttribute('src');
+      app.pendingProject = null;
+      showEmpty('error', 'This file won’t open', 'Chord Remote reads MP3, WAV, FLAC, OGG, M4A/AAC and Opus audio, and MP4 or WebM video. Convert other formats first, for example with <code>ffmpeg -i in.mkv out.mp4</code>.');
+      return;
+    }
+    backend = new MediaBackend(video);
+    showVideo(isVideo && video.videoWidth > 0, false);
+    wave = { peaks: null, duration: video.duration, message: 'This file plays in simple mode: no waveform or pitch shift. Converted to MP3, WAV or MP4 it gets everything.' };
+  }
+  app.media = media;
+  app.mediaFile = file;
+  P.attach(backend);
+  hideEmpty();
+  view.setMedia(wave);
+  overview.invalidate();
+  restoreState(file.name);
+  updateTitle();
+}
+
+const FILE_HELP = 'YouTube refuses to play inside pages opened straight from disk. Use the desktop app, or run <code>./serve.sh</code> in the Chord Remote folder and open <code>http://localhost:8000/app/</code>.';
+const YT_ERRORS = {
+  2: 'That link has a malformed video ID. Copy it again from the address bar.',
+  5: 'YouTube could not play this video in the embedded player. Try another video.',
+  100: 'That video is private or has been removed.',
+  101: 'The owner of this video doesn’t allow it to play on other sites. Pick another video, or open a copy of the recording as a file.',
+  150: 'The owner of this video doesn’t allow it to play on other sites. Pick another video, or open a copy of the recording as a file.',
+  153: FILE_HELP,
+};
+async function openYouTube(text) {
+  const p = parseYouTube(text);
+  if (!p) { app.toast('Not a YouTube link', 'Paste a youtube.com or youtu.be address'); return; }
+  S.lastUrl = String(text).trim(); app.save();
+  const pending = app.pendingProject;
+  closeMedia();
+  app.pendingProject = pending;
+  if (location.protocol === 'file:') { showEmpty('error', 'YouTube needs the app or a local server', FILE_HELP); return; }
+  const token = ++loadToken;
+  showEmpty('loading', 'the YouTube video');
+  try { await loadYouTubeApi(); } catch (e) {
+    showEmpty('error', 'YouTube didn’t load', 'Check the internet connection and try again, or open a file instead.');
+    return;
+  }
+  if (token !== loadToken) return;
+  showVideo(true, true);
+  app.media = { kind: 'youtube', id: p.id, url: S.lastUrl, name: 'YouTube video' };
+  const backend = new YouTubeBackend('yt', p, (code) => {
+    showEmpty('error', 'This video won’t play here', YT_ERRORS[code] || 'YouTube reported error ' + code + '.');
+  }, () => {
+    try { const t = backend.yt.getVideoData().title; if (t && app.media) { app.media.name = t; updateTitle(); } } catch (e) { /* ignore */ }
+    view.setDuration(backend.duration());
+    P.setRate(P.rate);
+    applyPendingView();
+  });
+  P.attach(backend);
+  hideEmpty();
+  view.setMedia({ peaks: null, duration: 0, message: 'YouTube doesn’t share its audio, so there’s no waveform. Speed, loops, markers and notes all work.' });
+  overview.invalidate();
+  restoreState();
+  updateTitle();
+}
+
+// ------------------------------------------------------- per-recording state
+function snapshot() {
+  const m = app.media;
+  const media = m.kind === 'youtube' ? { kind: 'youtube', id: m.id, url: m.url, name: m.name }
+    : { kind: 'file', name: m.name, size: m.size, path: m.path || undefined, duration: +view.duration.toFixed(3) };
+  return {
+    media, doc: doc.data(),
+    fx: { rate: P.rate, semis: P.semis, cents: P.cents, eq: app.fxState.eq, mix: app.fxState.mix },
+    view: { t0: +view.t0.toFixed(3), pps: +view.pps.toFixed(3) },
+    selection: view.sel, loopOn: app.loopOn, position: +P.time().toFixed(3),
+  };
+}
+function persistNow() { if (app.media) autoStore(fingerprint(app.media), snapshot()); }
+const schedulePersist = debounce(persistNow, 700);
+let pendingView = null;
+function restoreState(name) {
+  const pending = app.pendingProject;
+  app.pendingProject = null;
+  const st = pending || autoLoad(fingerprint(app.media));
+  doc.load(st ? st.doc : null);
+  P.setRate(st && st.fx ? st.fx.rate || 1 : 1);
+  P.setPitch(st && st.fx ? st.fx.semis || 0 : 0, st && st.fx ? st.fx.cents || 0 : 0);
+  const fx = (st && st.fx) || {};
+  const gains = fx.eq && Array.isArray(fx.eq.gains) && fx.eq.gains.length === EQ_FREQS.length ? fx.eq.gains.map((g) => Math.max(-30, Math.min(12, +g || 0))) : flatEq();
+  app.fxState.eq = { on: !(fx.eq && fx.eq.on === false), gains };
+  const mix = fx.mix || {};
+  app.fxState.mix = { mode: ['stereo', 'mono', 'karaoke'].includes(mix.mode) ? mix.mode : 'stereo', pan: Math.max(-1, Math.min(1, +mix.pan || 0)), keepLow: mix.keepLow !== false };
+  app.applyEffects(true);
+  app.loopOn = !(st && st.loopOn === false);
+  pendingView = st || null;
+  if (P.kind !== 'yt') applyPendingView();
+  const n = doc.markers.length + doc.texts.length + doc.loops.length;
+  if (pending) app.toast('Project opened', app.media.name);
+  else if (name) app.toast('Opened', n ? `${name}, with your markers and loops from last time` : name);
+  renderToolbar();
+}
+function applyPendingView() {
+  const st = pendingView; pendingView = null;
+  if (!st) return;
+  if (st.view && st.view.pps) { view.pps = st.view.pps; view.t0 = st.view.t0 || 0; view.clampView(); view.dirty = true; view.renderTexts(); }
+  if (st.selection && st.selection.b > st.selection.a) { view.setSelection(st.selection, true); applyLoop(); }
+  if (st.position != null && P.has()) P.seek(st.position);
+}
+doc.on('change', (why) => { if (why !== 'load' && why !== 'drag') schedulePersist(); });
+P.on('fx', () => { schedulePersist(); renderToolbar(); });
+window.addEventListener('beforeunload', persistNow);
+setInterval(() => { if (P.playing()) persistNow(); }, 15000);
+
+// ---------------------------------------------------------------- projects
+async function saveProject(saveAs) {
+  if (!app.media) { app.toast('Nothing to save', 'Open a recording first'); return; }
+  try {
+    const where = await saveProjectFile(app, projectText(snapshot()), saveAs);
+    if (where) app.toast('Project saved', String(where).split(/[\\/]/).pop());
+  } catch (e) { app.toast('Couldn’t save', String(e.message || e)); }
+}
+async function openProjectFile(file) {
+  let proj;
+  try { proj = parseProject(await file.text()); } catch (e) { app.toast('Can’t open that', e.message); return; }
+  const projPath = app.desktop && app.desktop.pathForFile ? app.desktop.pathForFile(file) : null;
+  app.pendingProject = proj;
+  if (proj.media.kind === 'youtube') { await openYouTube(proj.media.url || proj.media.id); return; }
+  if (projPath && app.desktop.readProjectMedia) {
+    const r = await app.desktop.readProjectMedia(projPath);
+    if (r && r.bytes) {
+      await openFile(new File([r.bytes], r.name, { type: r.type || '' }), { path: r.path });
+      app.projectPath = projPath;
+      return;
+    }
+  }
+  closeMedia();
+  app.pendingProject = proj;
+  showEmpty('locate', proj.media.name || 'the recording', file.name);
+}
+
+// ------------------------------------------------------------ selection
+function applyLoop() {
+  const s = view.sel;
+  if (app.loopOn && s) P.setLoop(s.a, s.b); else P.setLoop(null);
+  view.dirty = true;
+  renderToolbar();
+}
+app.setSelection = (sel) => { view.pendingA = null; view.setSelection(sel, true); applyLoop(); schedulePersist(); };
+view.on('selection', (sel, final) => {
+  applyLoop();
+  if (final && sel && P.has()) {
+    const t = P.time();
+    if (!P.playing() || t < sel.a || t > sel.b) P.seek(sel.a);
+  }
+  schedulePersist();
+});
+view.on('click', (t) => {
+  if (!P.has()) return;
+  view.pendingA = null;
+  applyLoop();
+  P.seek(t);
+  if (S.clickPlays && !P.playing()) P.play();
+});
+app.recallLoop = (l) => {
+  app.setSelection({ a: l.a, b: l.b });
+  app.loopOn = true; applyLoop();
+  P.seek(l.a); view.reveal(l.a);
+  if (!P.playing()) P.play();
+};
+
+// -------------------------------------------------------------- actions
+function need() { return P.has(); }
+function loopStep() {
+  if (!need()) return null;
+  const t = P.time();
+  if (view.pendingA == null && !view.sel) { view.pendingA = t; view.dirty = true; return `Loop from ${fmt(t)}`; }
+  if (view.pendingA != null) {
+    let a = view.pendingA, b = t;
+    if (b < a) [a, b] = [b, a];
+    if (b - a < 0.5) b = a + 0.5;
+    view.pendingA = null;
+    app.setSelection({ a, b });
+    app.loopOn = true; applyLoop();
+    P.seek(a);
+    return `Looping ${fmt(a)}–${fmt(b)}`;
+  }
+  app.setSelection(null);
+  return 'Loop cleared';
+}
+function speedSteps() {
+  let steps = String(S.speeds).split(/[\s,]+/).map(Number).filter((x) => x >= 5 && x <= 200).map((x) => x / 100);
+  if (!steps.length) steps = [1, 0.75, 0.5];
+  const yr = P.allowedRates();
+  if (yr && yr.length) {
+    steps = steps.map((r) => yr.reduce((b, x) => (Math.abs(x - r) < Math.abs(b - r) ? x : b), yr[0]));
+    steps = steps.filter((r, i) => steps.indexOf(r) === i);
+  }
+  return steps;
+}
+app.setSpeed = (r) => P.setRate(r);
+function speedStep() {
+  if (!need()) return null;
+  const steps = speedSteps(), cur = P.rate;
+  let i = 0;
+  steps.forEach((r, k) => { if (Math.abs(r - cur) < Math.abs(steps[i] - cur)) i = k; });
+  const next = P.setRate(steps[(i + 1) % steps.length]);
+  return `Speed ${Math.round(next * 100)}%`;
+}
+function jump(kind, dir) {
+  if (!need()) return null;
+  const t = P.time(), nb = doc.neighbours(t, kind, P.duration());
+  const x = dir < 0 ? nb.prev : nb.next;
+  const what = { S: 'section', M: 'measure', B: 'beat' }[kind];
+  if (x == null) return `No ${dir < 0 ? 'earlier' : 'later'} ${what} marker`;
+  P.seek(x); view.reveal(x);
+  const at = doc.locate(x, P.duration());
+  return kind === 'S' && at ? `Section ${at.section || ''}`.trim() : at ? `Measure ${at.measure}` : fmt(x);
+}
+function selectAround(kind, loopIt) {
+  if (!need()) return null;
+  const r = doc.regionAround(P.time(), P.duration(), kind);
+  if (!r) return `No ${kind === 'S' ? 'section' : 'measure'} markers yet`;
+  app.setSelection({ a: r[0], b: r[1] });
+  if (loopIt) { app.loopOn = true; applyLoop(); }
+  if (!P.playing()) P.seek(r[0]);
+  return `${loopIt ? 'Looping' : 'Selected'} ${fmt(r[0])}–${fmt(r[1])}`;
+}
+function back() { if (!need()) return null; const lo = P.loop ? P.loop.a : 0; P.seek(Math.max(lo, P.time() - S.step)); return `Back ${S.step} s`; }
+function forward() { if (!need()) return null; P.seek(P.time() + S.step); return `Forward ${S.step} s`; }
+let beforeHalf = 1;
+function halfSpeed() {
+  if (!need()) return null;
+  if (Math.abs(P.rate - 0.5) < 0.01) { P.setRate(beforeHalf); return `Speed ${Math.round(P.rate * 100)}%`; }
+  beforeHalf = P.rate; P.setRate(0.5); return 'Half speed';
+}
+function addMarkerNow(type) {
+  if (!need()) return;
+  const t = P.time();
+  doc.addMarker(type, t);
+  view.reveal(t);
+}
+
+// what the six footswitches can do
+app.gestureActions = {
+  none: { label: () => 'Nothing' },
+  play: { label: () => 'Play', run: () => { P.play(); return 'Playing'; } },
+  pause: { label: () => 'Pause', run: () => { P.pause(); return 'Paused'; } },
+  toggle: { label: () => 'Play / pause', run: () => (P.playing() ? (P.pause(), 'Paused') : (P.play(), 'Playing')) },
+  back: { label: () => `Back ${S.step} s`, run: back },
+  forward: { label: () => `Forward ${S.step} s`, run: forward },
+  loop: { label: () => 'Loop A–B', run: loopStep },
+  speed: { label: () => 'Next speed', run: speedStep },
+  halfSpeed: { label: () => 'Half speed on/off', run: halfSpeed },
+  restart: { label: () => 'To loop start', run: () => { P.seek(P.loop ? P.loop.a : 0); return P.loop ? 'Loop start' : 'Start'; } },
+  prevSection: { label: () => 'Previous section', run: () => jump('S', -1) },
+  nextSection: { label: () => 'Next section', run: () => jump('S', 1) },
+  prevMeasure: { label: () => 'Previous measure', run: () => jump('M', -1) },
+  nextMeasure: { label: () => 'Next measure', run: () => jump('M', 1) },
+  loopMeasure: { label: () => 'Loop this measure', run: () => selectAround('M', true) },
+  loopSection: { label: () => 'Loop this section', run: () => selectAround('S', true) },
+};
+
+// keyboard commands
+const say = (r) => { if (r) app.toast(r, 'keyboard'); };
+let heldStarted = false;
+const commands = {
+  toggle: { label: 'Play / pause', run: () => P.toggle() },
+  playHeld: { label: 'Play while the key is held', down: () => { heldStarted = !P.playing(); if (heldStarted) P.play(); }, up: () => { if (heldStarted) P.pause(); heldStarted = false; } },
+  playSelection: { label: 'Play from the selection start', run: () => { if (!need()) return; P.seek(view.sel ? view.sel.a : P.time()); P.play(); } },
+  back: { label: 'Back one skip step', run: () => back(), repeat: true },
+  forward: { label: 'Forward one skip step', run: () => forward(), repeat: true },
+  toStart: { label: 'To the start', run: () => { if (need()) { P.seek(0); view.reveal(0); } } },
+  toEnd: { label: 'To the end', run: () => { if (need()) { P.seek(P.duration()); view.reveal(P.duration()); } } },
+  markS: { label: 'Section marker here', run: () => addMarkerNow('S') },
+  markM: { label: 'Measure marker here', run: () => addMarkerNow('M') },
+  markB: { label: 'Beat marker here', run: () => addMarkerNow('B') },
+  addText: { label: 'Text note here', run: () => { if (need()) textPopover(null, null, null, P.time()); } },
+  prevBeat: { label: 'Previous beat', run: () => jump('B', -1), repeat: true },
+  nextBeat: { label: 'Next beat', run: () => jump('B', 1), repeat: true },
+  prevMeasure: { label: 'Previous measure', run: () => jump('M', -1), repeat: true },
+  nextMeasure: { label: 'Next measure', run: () => jump('M', 1), repeat: true },
+  prevSection: { label: 'Previous section', run: () => jump('S', -1) },
+  nextSection: { label: 'Next section', run: () => jump('S', 1) },
+  selectMeasure: { label: 'Select this measure', run: () => say(selectAround('M', false)) },
+  selectSection: { label: 'Select this section', run: () => say(selectAround('S', false)) },
+  speed100: { label: 'Speed 100%', run: () => P.setRate(1) },
+  speed50: { label: 'Speed 50%', run: () => P.setRate(0.5) },
+  speed25: { label: 'Speed 25%', run: () => P.setRate(0.25) },
+  speedUp: { label: 'Speed up 5%', run: () => P.setRate(Math.round(P.rate * 100 + 5) / 100), repeat: true },
+  speedDown: { label: 'Slow down 5%', run: () => P.setRate(Math.round(P.rate * 100 - 5) / 100), repeat: true },
+  pitchUp: { label: 'Pitch up a semitone', run: () => P.setPitch(P.semis + 1, P.cents), repeat: true },
+  pitchDown: { label: 'Pitch down a semitone', run: () => P.setPitch(P.semis - 1, P.cents), repeat: true },
+  zoomIn: { label: 'Zoom in', run: () => view.zoom(1.5), repeat: true },
+  zoomOut: { label: 'Zoom out', run: () => view.zoom(1 / 1.5), repeat: true },
+  zoomFit: { label: 'Show the whole track', run: () => view.fit() },
+  loopAB: { label: 'Loop A–B (set start, set end, clear)', run: () => say(loopStep()) },
+  loopToggle: { label: 'Looping on/off', run: () => { app.loopOn = !app.loopOn; applyLoop(); app.toast(app.loopOn ? 'Looping on' : 'Looping off', 'keyboard'); } },
+  mixLeft: { label: 'Mix: left channel only', run: () => setMix('mono', -1) },
+  mixCentre: { label: 'Mix: both channels to the centre', run: () => setMix('mono', 0) },
+  mixRight: { label: 'Mix: right channel only', run: () => setMix('mono', 1) },
+  mixStereo: { label: 'Mix: back to stereo', run: () => setMix('stereo') },
+  karaoke: { label: 'Karaoke (cancel the centre) on/off', run: () => setMix(app.fxState.mix.mode === 'karaoke' ? 'stereo' : 'karaoke') },
+  fx: { label: 'Effects panel', run: () => fx.toggle() },
+  open: { label: 'Open a file or project', run: () => $('#file').click() },
+  save: { label: 'Save project', run: () => saveProject(false) },
+  undo: { label: 'Undo marker or note change', run: () => { if (doc.undo()) app.toast('Undone', ''); } },
+  redo: { label: 'Redo', run: () => { if (doc.redo()) app.toast('Redone', ''); } },
+};
+const ORDER = ['toggle', 'playHeld', 'playSelection', 'back', 'forward', 'toStart', 'toEnd', 'markS', 'markM', 'markB', 'addText',
+  'prevBeat', 'nextBeat', 'prevMeasure', 'nextMeasure', 'prevSection', 'nextSection', 'selectMeasure', 'selectSection', 'loopAB', 'loopToggle',
+  'speed100', 'speed50', 'speed25', 'speedUp', 'speedDown', 'pitchUp', 'pitchDown', 'mixLeft', 'mixCentre', 'mixRight', 'mixStereo', 'karaoke', 'zoomIn', 'zoomOut', 'zoomFit', 'fx', 'open', 'save', 'undo', 'redo'];
+const keys = new Shortcuts(app, commands, ORDER);
+
+function setMix(mode, pan) {
+  if (P.has() && P.kind !== 'audio') { app.toast('Mix needs a file', 'Open the recording as a file to change its mix'); return; }
+  app.fxState.mix.mode = mode;
+  if (pan != null) app.fxState.mix.pan = pan;
+  app.applyEffects();
+  app.toast(mode === 'stereo' ? 'Stereo' : mode === 'karaoke' ? 'Karaoke' : pan < 0 ? 'Left channel' : pan > 0 ? 'Right channel' : 'Mono, centre', 'mix');
+}
+
+// --------------------------------------------------------- marker popovers
+const TYPE_NAMES = { S: 'Section', M: 'Measure', B: 'Beat' };
+function markerPopover(id, x, y, tNew) {
+  const isNew = !id;
+  const m = isNew ? { type: 'M', t: tNew, label: '', beats: undefined } : doc.marker(id);
+  if (!m) return;
+  const ms = !isNew ? doc.measures(view.duration).find((q) => q.id === id) : null;
+  const beats = m.beats || (ms ? ms.beats : doc.defaultBeats);
+  const seg = ['S', 'M', 'B'].map((k) => `<button type="button" role="radio" data-type="${k}" aria-checked="${k === m.type}">${TYPE_NAMES[k]}</button>`).join('');
+  app.pop.show(x, y, `<h4>${isNew ? 'New marker' : TYPE_NAMES[m.type] + ' marker'} at ${fmt(m.t, true)}</h4>
+    <div class="seg" role="radiogroup" aria-label="Marker type">${seg}</div>
+    <label data-show="SM">Name<input type="text" maxlength="60" value="${esc(m.label || '')}" placeholder="${m.type === 'S' ? 'Verse, Chorus, Solo…' : 'optional'}"></label>
+    <label data-show="SM">Beats in this measure<input type="number" min="1" max="32" step="1" value="${beats}"></label>
+    <div class="row">${isNew ? '' : '<button type="button" class="danger" data-del>Delete</button>'}<button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-ok>OK</button></div>`, (el) => {
+    let type = m.type;
+    const sync = () => {
+      el.querySelectorAll('[data-type]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.type === type)));
+      el.querySelectorAll('[data-show]').forEach((l) => { l.hidden = !l.dataset.show.includes(type); });
+    };
+    el.querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { type = b.dataset.type; sync(); }));
+    sync();
+    const [label, beatsIn] = el.querySelectorAll('input');
+    el.querySelector('[data-cancel]').onclick = () => app.pop.close();
+    const del = el.querySelector('[data-del]');
+    if (del) del.onclick = () => { doc.removeMarker(id); app.pop.close(); };
+    el.querySelector('[data-ok]').onclick = () => {
+      const props = { type, label: type === 'B' ? '' : label.value.trim().slice(0, 60) };
+      const bv = Math.round(+beatsIn.value);
+      if (type !== 'B' && bv >= 1 && bv <= 32 && bv !== (ms ? ms.beats : doc.defaultBeats)) props.beats = bv;
+      if (type === 'S' && !props.label) props.label = isNew || m.type !== 'S' ? doc.nextSectionLabel() : m.label;
+      if (isNew) doc.addMarker(type, m.t, props); else doc.updateMarker(id, props);
+      app.pop.close();
+    };
+  });
+}
+function textPopover(id, x, y, tNew) {
+  const n = id ? doc.text(id) : { t: tNew, text: '' };
+  if (!n) return;
+  if (x == null) { const r = view.el.getBoundingClientRect(); x = r.left + clamp(view.x(n.t), 10, r.width - 10); y = r.bottom - 40; }
+  app.pop.show(x, y, `<h4>Note at ${fmt(n.t, true)}</h4><label>Text<textarea maxlength="2000">${esc(n.text)}</textarea></label>
+    <div class="row">${id ? '<button type="button" class="danger" data-del>Delete</button>' : ''}<button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-ok>OK</button></div>`, (el) => {
+    el.querySelector('[data-cancel]').onclick = () => app.pop.close();
+    const del = el.querySelector('[data-del]');
+    if (del) del.onclick = () => { doc.removeText(id); app.pop.close(); };
+    el.querySelector('[data-ok]').onclick = () => {
+      const v = el.querySelector('textarea').value.trim();
+      if (id) { if (v) doc.updateText(id, { text: v }); else doc.removeText(id); } else if (v) { doc.addText(n.t, v); view.reveal(n.t); }
+      app.pop.close();
+    };
+  });
+}
+view.on('add-marker', (t, x, y) => markerPopover(null, x, y, t));
+view.on('edit-marker', (id, x, y) => markerPopover(id, x, y));
+view.on('add-text', (t, x, y) => textPopover(null, x, y, t));
+view.on('edit-text', (id, x, y) => textPopover(id, x, y));
+
+// ------------------------------------------------------------- toolbar
+const fx = initFx(app);
+function renderPresets() {
+  const box = $('#speedPresets');
+  const steps = String(S.speeds).split(/[\s,]+/).map(Number).filter((x) => x >= 5 && x <= 200).slice(0, 8);
+  box.innerHTML = steps.map((p) => `<button type="button" data-speed="${p}">${p}</button>`).join('');
+}
+$('#speedPresets').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) P.setRate(+b.dataset.speed / 100); });
+function renderToolbar() {
+  const has = P.has() || !!app.media;
+  const r = P.rate, pct = Math.round(r * 100);
+  $$('#speedPresets button').forEach((b) => b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.speed - pct) < 0.5)));
+  const sr = $('#speedRead'); sr.textContent = pct + '%'; sr.classList.toggle('on', pct !== 100);
+  const pr = $('#pitchRead'); pr.textContent = pitchLabel(P.semis, P.cents); pr.classList.toggle('on', !!(P.semis || P.cents));
+  pr.disabled = !!(P.has() && !P.canPitch());
+  pr.title = pr.disabled ? 'Pitch shift works on files you open, not on YouTube or in simple mode' : 'Pitch and tuning';
+  const lt = $('#tLoop'); lt.setAttribute('aria-pressed', String(app.loopOn));
+  lt.title = app.loopOn ? (view.sel ? 'Looping the selection. Click to play straight through.' : 'Loop is on: select a passage to loop it') : 'Loop is off: the selection plays once';
+  for (const id of ['tStart', 'tBack', 'pp', 'tFwd', 'mkS', 'mkM', 'mkB', 'mkT', 'zOut', 'zIn', 'zFit', 'saveProject']) $('#' + id).disabled = !has;
+  $('#exportBtn').disabled = !(app.media && P.kind === 'audio');
+}
+$('#pp').addEventListener('click', () => P.toggle());
+$('#tStart').addEventListener('click', () => commands.toStart.run());
+$('#tBack').addEventListener('click', () => back());
+$('#tFwd').addEventListener('click', () => forward());
+$('#tLoop').addEventListener('click', () => { app.loopOn = !app.loopOn; applyLoop(); schedulePersist(); });
+$('#speedRead').addEventListener('click', () => fx.toggle('speed'));
+$('#pitchRead').addEventListener('click', () => fx.toggle('tuning'));
+$('#openFx').addEventListener('click', () => fx.toggle());
+$('#mkS').addEventListener('click', () => addMarkerNow('S'));
+$('#mkM').addEventListener('click', () => addMarkerNow('M'));
+$('#mkB').addEventListener('click', () => addMarkerNow('B'));
+$('#mkT').addEventListener('click', () => commands.addText.run());
+$('#zIn').addEventListener('click', () => view.zoom(1.5));
+$('#zOut').addEventListener('click', () => view.zoom(1 / 1.5));
+$('#zFit').addEventListener('click', () => view.fit());
+$('#saveProject').addEventListener('click', () => saveProject(false));
+P.on('media', renderToolbar); P.on('state', renderToolbar);
+
+// ----------------------------------------------------- open: file / link / drop
+const release = () => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); };
+$('#srcForm').addEventListener('submit', (e) => { e.preventDefault(); release(); openYouTube($('#url').value); });
+$('#file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; release(); if (f) openFile(f); });
+$('#url').value = S.lastUrl || '';
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { dragDepth++; work.classList.add('drop'); } });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) work.classList.remove('drop'); });
+window.addEventListener('dragover', (e) => { e.preventDefault(); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault(); dragDepth = 0; work.classList.remove('drop');
+  const f = [...(e.dataTransfer.files || [])][0];
+  if (f) { setTab('track'); openFile(f); }
+});
+
+// ------------------------------------------------------- record and export
+const rec = new Recorder();
+const recBtn = $('#recordBtn');
+function recLabel() {
+  recBtn.classList.toggle('rec', rec.on);
+  $('#recordText').textContent = rec.on ? `Stop ${fmt(rec.seconds)}` : 'Record';
+  recBtn.title = rec.on ? 'Stop recording and open it as a track' : 'Record from an input into a new track';
+}
+setInterval(() => { if (rec.on) recLabel(); }, 250);
+async function finishRecording() {
+  const r = rec.stop(); rec.close(); recLabel();
+  if (r.L.length < r.sr * 0.3) { app.toast('Nothing recorded', 'That was too short to keep'); return; }
+  const d = new Date(), two = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`; // local time
+  const name = `Recording ${stamp}.wav`;
+  const wav = encodeWav([r.L, r.R], r.sr);
+  let path = null;
+  if (app.desktop && app.desktop.saveAudio) { try { const res = await app.desktop.saveAudio(new Uint8Array(wav), { name, auto: true }); path = res && res.path; } catch (e) { /* keep it in memory */ } }
+  await openFile(new File([wav], name, { type: 'audio/wav' }), { path });
+  app.toast('Recording opened', path ? 'Saved in ' + path.split(/[\\/]/).slice(-2, -1)[0] : 'Use Export audio to keep it as a file');
+}
+recBtn.addEventListener('click', async () => {
+  if (rec.on) { finishRecording(); return; }
+  const r = recBtn.getBoundingClientRect();
+  let devs = [];
+  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch (e) { /* none listed */ }
+  let raf = 0;
+  app.pop.show(r.left, r.bottom, `<h4>Record a new track</h4>
+    <label>Input<select data-dev>${devs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Input ' + (i + 1))}</option>`).join('') || '<option value="">Default input</option>'}</select></label>
+    <div class="meterbar" aria-hidden="true"><b data-meter></b></div>
+    <p class="fx-note" data-note>Opening the input…</p>
+    <div class="row"><button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-ok disabled>Start recording</button></div>`, (el) => {
+    app.pop.onClose = () => { cancelAnimationFrame(raf); if (!rec.on) rec.close(); };
+    const sel = el.querySelector('[data-dev]'), ok = el.querySelector('[data-ok]'), note = el.querySelector('[data-note]'), meter = el.querySelector('[data-meter]');
+    if (S.recordDevice && devs.some((d) => d.deviceId === S.recordDevice)) sel.value = S.recordDevice;
+    const openIt = async () => {
+      ok.disabled = true; note.textContent = 'Opening the input…';
+      try {
+        await rec.openInput(sel.value);
+        if (!note.isConnected) { if (!rec.on) rec.close(); return; } // closed while the input was opening
+        ok.disabled = false; note.textContent = 'Check the level, then start. Stopping opens the recording as a new track.';
+      } catch (e) { if (note.isConnected) note.textContent = 'Couldn’t open that input (' + (e.name || 'error') + ').'; }
+    };
+    sel.onchange = () => { S.recordDevice = sel.value; app.save(); openIt(); };
+    el.querySelector('[data-cancel]').onclick = () => app.pop.close();
+    ok.onclick = () => { if (P.playing()) P.pause(); rec.start(); recLabel(); app.pop.close(); };
+    const tick = () => { meter.style.width = Math.max(0, Math.min(100, ((rec.level + 60) / 60) * 100)) + '%'; raf = requestAnimationFrame(tick); };
+    tick();
+    openIt();
+  });
+});
+
+$('#exportBtn').addEventListener('click', () => {
+  if (!app.media || P.kind !== 'audio' || !app.mediaFile) { app.toast('Nothing to export', P.kind === 'yt' ? 'YouTube audio can’t be exported; open a file instead' : 'Open a recording as a file first'); return; }
+  const r = $('#exportBtn').getBoundingClientRect(), sel = view.sel;
+  const fxs = [];
+  if (Math.abs(P.rate - 1) > 0.001) fxs.push(`speed ${Math.round(P.rate * 100)}%`);
+  if (P.semis || P.cents) fxs.push(`pitch ${pitchLabel(P.semis, P.cents)}`);
+  if (app.fxState.mix.mode !== 'stereo') fxs.push(app.fxState.mix.mode === 'karaoke' ? 'karaoke' : 'mono mix');
+  if (app.fxState.eq.on !== false && app.fxState.eq.gains.some((g) => g)) fxs.push('EQ');
+  app.pop.show(r.left, r.bottom, `<h4>Export audio</h4>
+    <div class="seg" role="radiogroup" aria-label="What to export">
+      <button type="button" role="radio" data-what="sel" aria-checked="${!!sel}" ${sel ? '' : 'disabled'}>The selection</button><button type="button" role="radio" data-what="all" aria-checked="${!sel}">Whole track</button>
+    </div>
+    <p class="fx-note">As you hear it: ${fxs.length ? fxs.join(', ') : 'no changes'}. Saved as a WAV file.</p>
+    <p class="fx-note" data-progress></p>
+    <div class="row"><button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-ok>Export</button></div>`, (el) => {
+    let what = sel ? 'sel' : 'all';
+    el.querySelectorAll('[data-what]').forEach((b) => b.addEventListener('click', () => { what = b.dataset.what; el.querySelectorAll('[data-what]').forEach((x) => x.setAttribute('aria-checked', String(x === b))); }));
+    el.querySelector('[data-cancel]').onclick = () => app.pop.close();
+    const ok = el.querySelector('[data-ok]'), prog = el.querySelector('[data-progress]');
+    ok.onclick = async () => {
+      ok.disabled = true;
+      const a = what === 'sel' && sel ? sel.a : 0, b = what === 'sel' && sel ? sel.b : P.duration();
+      const base = app.media.name.replace(/\.[^.]+$/, '');
+      const name = `${base}${what === 'sel' ? ` ${a.toFixed(1)}-${b.toFixed(1)}s` : ''}${Math.abs(P.rate - 1) > 0.001 ? ' ' + Math.round(P.rate * 100) + '%' : ''}${P.semis ? ` ${P.semis > 0 ? '+' : ''}${P.semis}st` : ''}.wav`;
+      try {
+        prog.textContent = 'Rendering…';
+        const wav = await renderAudio(app.mediaFile, { a, b, rate: P.rate, semitones: P.semis + P.cents / 100, fx: app.fxState }, (p) => { prog.textContent = `Rendering… ${Math.round(p * 100)}%`; });
+        prog.textContent = 'Saving…';
+        let where = null;
+        if (app.desktop && app.desktop.saveAudio) { const res = await app.desktop.saveAudio(new Uint8Array(wav), { name }); where = res && res.path; }
+        else where = await saveBlob(new Blob([wav], { type: 'audio/wav' }), name);
+        if (prog.isConnected) app.pop.close(); // unless another popover has replaced this one
+        if (where) app.toast('Exported', String(where).split(/[\\/]/).pop());
+        else { ok.disabled = false; prog.textContent = ''; }
+      } catch (e) { if (prog.isConnected) { prog.textContent = 'Export failed: ' + (e.message || e); ok.disabled = false; } else app.toast('Export failed', e.message || String(e)); }
+    };
+  });
+});
+async function saveBlob(blob, name) {
+  if (window.showSaveFilePicker) {
+    try {
+      const h = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'WAV audio', accept: { 'audio/wav': ['.wav'] } }] });
+      const w = await h.createWritable(); await w.write(blob); await w.close();
+      return h.name;
+    } catch (e) { if (e && e.name === 'AbortError') return null; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return name;
+}
+
+// ------------------------------------------------------------------ tabs
+function setTab(which) {
+  S.tab = which; app.save();
+  $('#tab-track').setAttribute('aria-selected', String(which === 'track'));
+  $('#tab-pedals').setAttribute('aria-selected', String(which === 'pedals'));
+  $('#screen-track').hidden = which !== 'track';
+  $('#screen-pedals').hidden = which !== 'pedals';
+  if (which === 'track') view.dirty = true;
+}
+$('#tab-track').addEventListener('click', () => setTab('track'));
+$('#tab-pedals').addEventListener('click', () => setTab('pedals'));
+$('#gled').addEventListener('click', () => setTab('pedals'));
+$('#gotoPedals').addEventListener('click', () => setTab('pedals'));
+
+// -------------------------------------------------------------- settings
+const drawer = $('#drawer'), scrim = $('#scrim');
+async function fillOutputs() {
+  const sel = $('#outDev');
+  let outs = [];
+  try { outs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'default'); } catch (e) { /* none listed */ }
+  sel.innerHTML = '<option value="">System default</option>' + outs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Output ' + (i + 1))}</option>`).join('');
+  sel.value = outs.some((d) => d.deviceId === S.outputDevice) ? S.outputDevice : '';
+  sel.disabled = !(window.AudioContext && AudioContext.prototype.setSinkId);
+  if (sel.disabled) $('#outDevNote').textContent = 'This browser always plays through the system default output.';
+}
+$('#outDev').addEventListener('change', (e) => { S.outputDevice = e.target.value; app.save(); if (outP) outP.then(applySink).catch(() => {}); else applySink(null); });
+function openDrawer() { fillOutputs(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false; $('#openSettings').setAttribute('aria-expanded', 'true'); keys.render($('#keys')); $('#closeSettings').focus(); }
+function closeDrawer() { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); scrim.hidden = true; $('#openSettings').setAttribute('aria-expanded', 'false'); }
+$('#openSettings').addEventListener('click', openDrawer);
+$('#closeSettings').addEventListener('click', closeDrawer);
+scrim.addEventListener('click', closeDrawer);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer.classList.contains('open') && !keys.waiting) closeDrawer(); });
+function bindSettings() {
+  const step = $('#step'), ostep = $('#o-step');
+  step.value = S.step; ostep.textContent = S.step + ' s';
+  step.oninput = () => { S.step = +step.value; ostep.textContent = S.step + ' s'; app.save(); pedals.refreshActionLabels(); };
+  const sp = $('#speeds'); sp.value = S.speeds;
+  sp.onchange = () => { S.speeds = sp.value; app.save(); renderPresets(); renderToolbar(); };
+  const cp = $('#clickPlays'); cp.checked = !!S.clickPlays; cp.onchange = () => { S.clickPlays = cp.checked; app.save(); };
+  const fp = $('#followPlay'); fp.checked = !!S.followPlay; fp.onchange = () => { S.followPlay = fp.checked; app.save(); };
+  const bpb = $('#bpb'), obpb = $('#o-bpb');
+  bpb.value = S.beatsPerBar; obpb.textContent = S.beatsPerBar;
+  bpb.oninput = () => { S.beatsPerBar = +bpb.value; obpb.textContent = S.beatsPerBar; doc.defaultBeats = S.beatsPerBar; view.dirty = true; app.save(); };
+}
+$('#keysReset').addEventListener('click', () => keys.reset());
+$('#reset').addEventListener('click', () => {
+  const keep = ['learned', 'lastUrl', 'deviceId', 'channel', 'instrument', 'noiseRefDb', 'keymap', 'tab', 'outputDevice', 'recordDevice'];
+  const fresh = defaultsKeeping(S, keep);
+  for (const k of Object.keys(S)) delete S[k];
+  Object.assign(S, fresh); app.save();
+  bindSettings(); renderPresets(); renderToolbar(); pedals.reset();
+  doc.defaultBeats = S.beatsPerBar; view.dirty = true;
+  app.toast('Defaults restored', 'Taught voicings, input choice and keys kept');
+});
+
+// -------------------------------------------------------------- status
+let lastStatus = 0;
+function statusbar(now, t) {
+  if (now - lastStatus < 90) return;
+  lastStatus = now;
+  const d = P.duration();
+  $('#sPos').textContent = P.has() ? `${fmt(t, true)} / ${fmt(d)}` : '–';
+  const s = view.sel;
+  $('#sSel').textContent = s ? `${fmt(s.a, true)} – ${fmt(s.b, true)} (${(s.b - s.a).toFixed(2)} s)` : view.pendingA != null ? `from ${fmt(view.pendingA, true)}` : 'none';
+  const at = P.has() ? doc.locate(t, d) : null;
+  $('#sBar').textContent = at && !at.beyond ? `${at.measure}${at.beat ? ', beat ' + at.beat : ''}` : '–';
+  $('#sSec').textContent = at && at.section ? at.section : '–';
+  $('#sBpm').textContent = at && !at.beyond && at.bpm ? `${at.bpm.toFixed(at.bpm < 100 ? 1 : 0)} bpm` : '–';
+  const m = app.media;
+  $('#sMedia').textContent = m ? (m.kind === 'youtube' ? 'YouTube: ' : '') + m.name + (P.kind === 'media' ? ' (simple mode)' : '') : '';
+}
+function updateTitle() { document.title = app.media ? `${app.media.name} – Chord Remote` : 'Chord Remote'; }
+function updatePlayIcon(playing) {
+  const want = playing ? 'M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z' : 'M4 2.5v11l9-5.5z';
+  const icon = $('#ppIcon');
+  if (icon.getAttribute('d') !== want) { icon.setAttribute('d', want); $('#pp').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
+}
+
+// ---------------------------------------------------------------- frame
+let pedals;
+function frame(now) {
+  P.tick(now);
+  if (P.kind === 'yt' && P.has()) { const d = P.duration(); if (d && Math.abs(d - view.duration) > 0.5) { view.setDuration(d); overview.invalidate(); } }
+  const t = P.time(), playing = P.playing();
+  if (S.tab !== 'pedals') {
+    view.frame(now, t, playing);
+    overview.frame(t);
+    spec.frame(now);
+    updatePlayIcon(playing);
+    statusbar(now, t);
+  }
+  pedals.frame(now, S.tab === 'pedals');
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------ as an app
+if (!app.desktop && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register('sw.js').catch(() => { /* offline start just won't be available */ });
+}
+let installPrompt = null;
+const installBtn = $('#install');
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); if (app.desktop) return; installPrompt = e; installBtn.hidden = false; });
+installBtn.addEventListener('click', async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  try { await installPrompt.userChoice; } catch (e) { /* dismissed */ }
+  installPrompt = null; installBtn.hidden = true;
+});
+window.addEventListener('appinstalled', () => { installBtn.hidden = true; app.toast('Installed', 'Chord Remote is in your app launcher now'); });
+
+// ----------------------------------------------------------------- start
+pedals = initFootswitches(app);
+const spec = initSpectrum(app);
+bindSettings(); renderPresets(); renderToolbar();
+setTab(S.tab === 'pedals' ? 'pedals' : 'track');
+requestAnimationFrame(frame);
+
+// test hook (used by the automated tests; harmless otherwise)
+window.__chordRemote = {
+  app, player: P, S, doc, view, openFile, openYouTube, rec, renderAudio,
+  get audio() { return pedals.audio; },
+  get log() { return pedals.logItems; },
+  loop: { get a() { return P.loop ? P.loop.a : view.pendingA; }, get b() { return P.loop ? P.loop.b : null; } },
+};

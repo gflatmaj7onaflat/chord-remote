@@ -1,6 +1,6 @@
 # Builds the desktop app for Linux, Windows and macOS.
-# Push a tag like v0.1.1 to build and publish a release; "Run workflow" on the Actions tab builds
-# without publishing (the files are attached to the run as artifacts).
+# Push a tag like v0.2.0 to build and publish a release (or run it on a tag: gh workflow run release.yml
+# --ref v0.2.0). "Run workflow" on a branch builds without publishing; the files are attached to the run.
 name: Desktop builds
 
 on:
@@ -31,18 +31,24 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx electron-builder ${{ matrix.target }} --publish never
-      - uses: actions/upload-artifact@v7
-        with:
-          name: chord-remote-${{ runner.os }}
-          if-no-files-found: error
-          path: |
-            dist/*.AppImage
-            dist/*.pacman
-            dist/*.exe
-            dist/*.dmg
+      # one artifact per package, so a run's downloads stay small (the pacman package is its own)
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with: { name: chord-remote-linux-pacman, path: dist/*.pacman, if-no-files-found: error }
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with: { name: chord-remote-linux-AppImage, path: dist/*.AppImage, if-no-files-found: error }
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with: { name: chord-remote-windows, path: dist/*.exe, if-no-files-found: error }
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with: { name: chord-remote-macos, path: dist/*.dmg, if-no-files-found: error }
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # publish whatever built: a stuck or failed macOS runner shouldn't hold back Linux and Windows
+    # (re-run the failed job later and its file is added to the same release)
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
