@@ -1,7 +1,7 @@
 {
-  "name": "chord-remote",
-  "productName": "Chord Remote",
-  "version": "0.4.0",
+  "name": "chord-feature",
+  "productName": "Chord Feature",
+  "version": "0.5.0",
   "description": "Slow-down, looping and transcription player with stem separation, controlled by chords and slides played on your instrument",
   "homepage": "https://github.com/gflatmaj7onaflat/chord-remote",
   "repository": {
@@ -15,7 +15,7 @@
     "email": "342087271+gflatmaj7onaflat@users.noreply.github.com"
   },
   "main": "desktop/main.js",
-  "desktopName": "chord-remote.desktop",
+  "desktopName": "chord-feature.desktop",
   "scripts": {
     "build": "node build.js",
     "start": "node build.js && electron .",
@@ -27,6 +27,8 @@
     "serve": "./serve.sh",
     "test": "node test/run.js --n 10",
     "test:teach": "node test/teach.js",
+    "test:triggers": "node test/triggers.js --n 8",
+    "test:tuner": "node --no-warnings test/tuner.mjs",
     "test:stems": "node --no-warnings test/stems.mjs"
   },
   "devDependencies": {
@@ -38,8 +40,8 @@
   },
   "build": {
     "appId": "app.chordremote.desktop",
-    "productName": "Chord Remote",
-    "artifactName": "chord-remote-${version}-${os}-${arch}.${ext}",
+    "productName": "Chord Feature",
+    "artifactName": "chord-feature-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "desktop/build"
@@ -65,7 +67,7 @@
           ]
         }
       ],
-      "executableName": "chord-remote",
+      "executableName": "chord-feature",
       "category": "AudioVideo;Audio;Music",
       "synopsis": "Slow-down, looping, transcription and stem separation, controlled from your instrument",
       "desktop": {
@@ -94,10 +96,10 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "chord-remote-${version}-windows-setup.${ext}"
+      "artifactName": "chord-feature-${version}-windows-setup.${ext}"
     },
     "portable": {
-      "artifactName": "chord-remote-${version}-windows-portable.${ext}"
+      "artifactName": "chord-feature-${version}-windows-portable.${ext}"
     },
     "mac": {
       "target": [
@@ -113,10 +115,16 @@
       "identity": "-",
       "hardenedRuntime": false,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Chord Remote listens to your instrument to recognise the chords and slides that control the video."
+        "NSMicrophoneUsageDescription": "Chord Feature listens to your instrument to recognise the chords and slides that control the video."
       }
     },
     "pacman": {
+      "fpm": [
+        "--replaces",
+        "chord-remote",
+        "--conflicts",
+        "chord-remote"
+      ],
       "depends": [
         "gtk3",
         "nss",

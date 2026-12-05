@@ -1,17 +1,19 @@
-# Chord Remote
+# Chord Feature
 
-A practice and transcription player in the spirit of Transcribe!: slow a recording down without changing its pitch, shift it into another key or tuning, mark its sections, measures and beats on the waveform, loop the hard bits, split it into vocals, drums, bass and the rest (or pull a part out with the EQ or the karaoke mix), and see which notes and chords are sounding. It adds one thing of its own: hands-free control from your instrument. An augmented triad pauses, a sus chord like F/G plays, a slide down jumps back, a slide up jumps forward, so the footswitches are things you play.
+(Called Chord Remote up to version 0.4.)
+
+A practice and transcription player in the spirit of Transcribe!: slow a recording down without changing its pitch, shift it into another key or tuning, mark its sections, measures and beats on the waveform, loop the hard bits, split it into vocals, drums, bass and the rest (or pull a part out with the EQ or the karaoke mix), and see which notes and chords are sounding. It adds one thing of its own: hands-free control from your instrument. An augmented triad pauses, a sus chord like F/G plays, a slide down jumps back, a slide up jumps forward, so the footswitches are things you play. Any switch can be set off by another chord instead, and a tuner sits next to them.
 
 ## Install
 
-Download the file for your system from the repository's **Releases** page (or with the GitHub CLI, for example `gh release download -R gflatmaj7onaflat/chord-remote -p '*.pacman'`).
+Download the file for your system from the repository's **Releases** page (or with the GitHub CLI, for example `gh release download -R gflatmaj7onaflat/chord-remote -p '*.pacman'`; the repository kept its old name).
 
-- **Arch / Omarchy:** `sudo pacman -U chord-remote-*-linux-x64.pacman`. Chord Remote then shows up in the app launcher; install a newer file the same way to update, and `sudo pacman -R chord-remote` removes it.
+- **Arch / Omarchy:** `sudo pacman -U chord-feature-*-linux-x64.pacman`. Chord Feature then shows up in the app launcher; install a newer file the same way to update, and `sudo pacman -R chord-feature` removes it. If Chord Remote is installed, pacman offers to replace it (answer yes).
 - **Other Linux:** the `.AppImage` runs without installing (`chmod +x` it first). It needs FUSE 2, which is the `fuse2` package on Arch.
-- **Windows:** `chord-remote-*-windows-setup.exe` installs for your user without admin rights; the `-portable.exe` runs straight from wherever you put it. The builds aren't code-signed, so SmartScreen warns the first time: **More info → Run anyway**.
-- **macOS:** open the `-mac-arm64.dmg` (Apple silicon) or `-mac-x64.dmg` (Intel) and drag Chord Remote to Applications. It isn't notarized, so the first open is blocked: go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS calls the app damaged instead, run `xattr -dr com.apple.quarantine "/Applications/Chord Remote.app"`. macOS asks for microphone access the first time you press Start listening.
+- **Windows:** `chord-feature-*-windows-setup.exe` installs for your user without admin rights; the `-portable.exe` runs straight from wherever you put it. The builds aren't code-signed, so SmartScreen warns the first time: **More info → Run anyway**.
+- **macOS:** open the `-mac-arm64.dmg` (Apple silicon) or `-mac-x64.dmg` (Intel) and drag Chord Feature to Applications. It isn't notarized, so the first open is blocked: go to **System Settings → Privacy & Security** and click **Open Anyway**. If macOS calls the app damaged instead, run `xattr -dr com.apple.quarantine "/Applications/Chord Feature.app"`. macOS asks for microphone access the first time you press Start listening.
 
-The desktop app keeps its own settings, taught voicings and per-recording work, separate from the browser version.
+The desktop app keeps its own settings, taught voicings and per-recording work, separate from the browser version. Coming from Chord Remote, the first start of Chord Feature moves all of that across, with the kept stems and the downloaded stem model; quit Chord Remote first (Chord Feature says so if it's still open). On Windows and macOS, uninstall Chord Remote afterwards. Recordings made before the rename stay in Music/Chord Remote recordings.
 
 ### Or run it in a browser
 
@@ -21,7 +23,7 @@ The desktop app keeps its own settings, taught voicings and per-recording work, 
 
 (or `node build.js`, then `python3 -m http.server 8000` here and open `http://localhost:8000/app/`). It has to come from localhost: YouTube refuses to embed in pages opened as files, and installing needs it too. Opening `app/index.html` straight from disk works for video files only.
 
-**Install it as a web app.** With the page open from `serve.sh`, click **Install app** in the header (or the install icon at the right end of Chromium's address bar). Chord Remote then gets its own window and an entry in your app launcher. It keeps a copy of itself, so after that it starts without `serve.sh` running; you only need the server again to update. Keep port 8000: settings are stored per address, so a different port starts from defaults.
+**Install it as a web app.** With the page open from `serve.sh`, click **Install app** in the header (or the install icon at the right end of Chromium's address bar). Chord Feature then gets its own window and an entry in your app launcher. It keeps a copy of itself, so after that it starts without `serve.sh` running; you only need the server again to update. Keep port 8000: settings are stored per address, so a different port starts from defaults.
 
 ## The track screen
 
@@ -39,17 +41,19 @@ Open an audio or video file (**Open…**, or drop it anywhere on the window), or
 
 **Stems.** Fx → Stems → **Separate stems** splits a file into vocals, drums, bass and other (guitars, keys and the rest) with Demucs v4, in its fine-tuned four-network version (htdemucs_ft), on your own computer. The first time downloads the model (336 MB) from the Demucs author's Hugging Face page; after that it stays on the computer. On the processor it's slow: a 4-minute song took 30 minutes on the two-core test machine, and more cores cut that down; a graphics card is much faster. The status bar shows the progress and the time left, and you can keep working. Each stem then has a volume, **M** (mute) and **S** (solo, only this one); with every stem at full level you hear the recording itself, so nothing changes until you touch the mixer. Stems follow speed, pitch, loops, EQ and the stereo mix like the recording does, and come back instantly the next time you open the file (they're kept until they pass 6 GB in total; Settings → Stems shows the space and can delete them, or the model). **Notes from** in the spectrum pane points the spectrum, chord guess, piano roll and Find tuning at one stem: the bass stem makes bass lines much easier to read. Muting a stem, soloing one or going back to the full mix can also be footswitch actions or keys.
 
-**Export and record.** **Export** saves the selection or the whole track as a WAV, with the speed, pitch, mix and EQ you're hearing (including your stem mix), or with stems, one file per stem. At 100 % speed and no pitch shift the file holds the samples exactly as they are. **Record** takes a new track from any input (the desktop app keeps takes in Music/Chord Remote recordings).
+**Export and record.** **Export** saves the selection or the whole track as a WAV, with the speed, pitch, mix and EQ you're hearing (including your stem mix), or with stems, one file per stem. At 100 % speed and no pitch shift the file holds the samples exactly as they are. **Record** takes a new track from any input (the desktop app keeps takes in Music/Chord Feature recordings).
 
-**Projects.** Markers, loops, notes and settings are saved for each recording automatically and come back when you open it again. **Save** (Ctrl+S) writes them to a `.chordremote` file you can move or share; opening one finds its recording again (the desktop app looks where it was and beside the project; the browser asks you to pick it).
+**Projects.** Markers, loops, notes and settings are saved for each recording automatically and come back when you open it again. **Save** (Ctrl+S) writes them to a `.chordfeature` file you can move or share (`.chordremote` files from before the rename open too); opening one finds its recording again (the desktop app looks where it was and beside the project; the browser asks you to pick it).
 
 **Keys.** The defaults follow Transcribe!: Space play/pause, Enter play the selection, Z play while held, ← → skip, Home/End, [ ] beats, Ctrl+[ ] measures, Alt+[ ] sections, Ctrl+1/2/4 speed 100/50/25 %, Ctrl+↑↓ speed, Alt+↑↓ pitch, Ctrl+← → zoom, L loop A–B, Ctrl+L loop on/off, Ctrl+M select measure, F effects. As on YouTube, 0 to 9 jump to the start, 10 % … 90 % of the track. Every key can be changed in Settings, where you can also pick the output device.
 
-**Colours.** Settings → Colours has Chord Remote (ink blue, the default), Dark, Akai MPC2000XL (grey case, rubber-grey buttons, green LCD screens with dark pixels, red LEDs), Daylight and High contrast, or Your own: eight colours to pick, with a warning when text or the playhead gets hard to read.
+**Colours.** Settings → Colours has Chord Feature (ink blue, the default), Dark, Akai MPC2000XL (grey case, rubber-grey buttons, green LCD screens with dark pixels, red LEDs), Daylight and High contrast, or Your own: eight colours to pick, with a warning when text or the playhead gets hard to read.
+
+**Descriptions.** The explanations under headings start folded away, so the screens show controls only. The small triangle beside a heading (in the Fx panel, beside its tabs) shows them; they stay open until the app restarts. Warnings, such as a feature a YouTube video can't use, always show.
 
 ## Footswitches
 
-The **Footswitches** tab sets up the gestures: input, level and noise gate, what each gesture does, detection settings and your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires.
+The **Footswitches** tab sets up the gestures: input, level and noise gate, a tuner, what sets off each switch and what it does, detection settings and your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires.
 
 ### First start
 
@@ -72,6 +76,16 @@ Every gesture can be remapped (or switched off) from the menu under its footswit
 
 Other actions to map them to include half speed, back to the start, the next or previous section or measure, looping the current measure or section, jumping to a tenth of the track, and muting or soloing a stem (say, your own part, for a play-along track).
 
+### Choosing the triggers
+
+The name on each switch is a menu too: it picks what sets the switch off. The six gestures above are the defaults, and any switch can instead take a major, minor or sus2/sus4 triad, a 7th chord (dominant, major, minor, half-diminished, minor-major, augmented, augmented major), an add9 or minor add9, or two notes together (a whole tone, a minor or major third, a fourth or fifth, a tritone), all in any key and any voicing. The switch keeps its action. Picking a trigger that's already on another switch swaps the two, so each trigger is on one switch at most, and a built-in chord taken off every switch becomes an ordinary chord the recogniser ignores. In the menu, **(default)** marks a switch's own gesture once it has another, and **Restore the default triggers** under the board puts all six back. **Teach how I play it** works for any chord trigger.
+
+Chords you play in songs anyway (major, minor, sus, dominant, major 7th, minor 7th, add9 and the two-note shapes) still need the silence first, but a phrase that starts with one after a rest will fire it; the app says so when you pick one. A chord made a trigger has to be played whole: each of its notes clearly heard, so a C minor triad doesn't set off a C minor 7th trigger through the B♭ in its overtones (on synthetic bright guitar it still did about once in 16 strums, when the E♭ was heard an octave high). Two triggers that share most of their notes, such as augmented and augmented 7th, make each other a little harder to hit.
+
+### Tuner
+
+**Tune** starts listening if needed and turns the gestures off while it's on: the note, how many cents sharp or flat, the frequency, and a row of lights 5 cents apart, with the middle one lighting when you're within 2.5 cents. It follows the **Tuning reference** under Detection (A = 430–450 Hz), reads from a five-string's low B (31 Hz) up to the 24th fret of a guitar's high E, and shows nothing for hum or strings below the noise gate. Leaving the Footswitches tab switches it off, so the gestures can't stay off by accident.
+
 ### Your voicings
 
 **Add a voicing** opens a keyboard: click the notes you play (or press **Fill from my instrument** and strum it), name it if you like and choose what it does. A voicing is the exact stack of notes from the bass up, so E1 B1 G♯2 (1-5-10) fires for that shape and not for a close E major, another inversion or a different spread of the same chord. It works starting on any note unless you choose **Only these notes**. The editor warns when the shape is an everyday chord you'd play in songs, and a voicing of the same chord as a built-in switch takes over for that exact voicing while the switch still catches the others.
@@ -85,10 +99,10 @@ Other actions to map them to include half speed, back to the start, the next or 
 - The bass note matters for sus: F/G triggers, F(add9) (the same four notes with F at the bottom) doesn't, and neither do plain sus2/sus4 triads.
 - Separate play and pause chords are deliberate: a stray "play" while already playing does nothing.
 - Play the semitone cluster above the 5th fret. Low down, the two notes are only a few hertz apart and hard to separate.
-- If the way you play one of the switch chords is unusual, use **Teach how I play it** under that switch and strum it once. Your version is matched alongside the built-in recogniser. For a trigger that is one exact voicing, add it under Your voicings instead.
+- If the way you play one of the switch chords is unusual, use **Teach how I play it** under that switch and strum it once (taught chords stay taught if you move them to another switch, and **Taught chords** lists them). Your version is matched alongside the built-in recogniser. For a trigger that is one exact voicing, add it under Your voicings instead.
 - The Hearing panel shows what the app thinks you played: chord name, notes, pitch classes and a 3-second pitch trace. If a gesture is recognised but blocked, it says why.
 
-If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant chord with its root or 7th missing *is* a diminished triad, so remap or disable that gesture if it fires on you.
+If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant chord with its root or 7th missing *is* a diminished triad, so give that switch another trigger or switch it off if it fires on you.
 
 ## How it works
 
@@ -105,7 +119,10 @@ If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant cho
 3. **Chords.** Sus is checked on the notes from the bass up (♭7 plus 4th and/or 9th, no 3rd, and a ♭7 that is really the bass's own 7th harmonic doesn't count), once the window can separate a note a whole step below the bass (at most 200 ms). The other chords go through a pitch-class profile correlated against the command chords and 22 ordinary "decoy" chord types (single notes, double stops, triads incl. sus2/sus4, sevenths, pentatonic sets); a command has to beat every decoy by a margin. Either way it has to hold for 100 ms, follow silence, and come from a fresh pluck (two or more new notes after the first 150 ms make the pluck stale). If a confidently tracked pitch moved inside the window (a slide or a melodic step), chord commands are vetoed.
 4. **Glissandos.** YIN pitch tracking on the newest ~32 ms, with octave-slip folding and short-dropout bridging. A gliss has to pass through the pitches in between (no single jump over 2.4 semitones), over confident frames, starting within 0.8 s of its pluck, without stopping on a note for more than 80 ms, and without the energy rising (a newly struck string, as in a strum climbing in thirds).
 5. **Your voicings.** Every picked note has to be found at its interval above the lowest note, and no other note may be clearly present (weak leftovers an octave, a twelfth or two octaves above a voicing note are allowed). A note whose fundamental is weak can be reported an octave high and fake a different voicing, so a match is distrusted when a voicing note has an unexplained spectral peak an octave below it, and low voicings wait until the window can separate notes a whole step apart (at most 250 ms); meanwhile built-in chord gestures hold off on that strum. Then the usual hold, silence and fresh-pluck rules apply. On synthetic audio (20 takes per row, random keys and timbres) the picked voicings fired 100 % of the time on bass and 85–100 % on guitar, other stackings of the same chords fired a voicing once in 250 tries, and a fixed voicing never fired a whole tone away.
-6. **Jump notes.** After the jump gesture, the next pluck's pitch class comes from at least four confident YIN frames in its first 400 ms agreeing on the same note; octave errors don't matter. That read the right note 80 times in 80.
+6. **Other triggers.** A chord picked as a switch's trigger joins the command chords and leaves the decoys, and a built-in chord taken off every switch becomes a decoy. Besides the score and margin, a non-built-in trigger must be played whole: each of its notes heard as a note at least half as loud as the loudest, where a note sitting exactly on a lower note's 3rd, 5th, 6th or 7th harmonic only counts if it's as loud as a played note (three quarters of the loudest). Without that, a chord's overtones fill in a 7th and a triad fires its own 7th chord. `test/triggers.js` checks a minor 7th, half-diminished, major, major 7th, major third, tritone, fourth/fifth and augmented 7th as triggers against their neighbours on bass and guitar.
+7. **Jump notes.** After the jump gesture, the next pluck's pitch class comes from at least four confident YIN frames in its first 400 ms agreeing on the same note; octave errors don't matter. That read the right note 80 times in 80.
+
+**Tuner.** `src/js/tuner.js` uses McLeod's pitch method on the last 170 ms (8192 samples at 48 kHz) every 40 ms: the normalised square difference function via an FFT autocorrelation, the first key maximum within 90 % of the highest, refined with a parabola. A stiff string's upper partials run sharp of whole multiples (bass strings most), which pulled readings of a bright low B up to 7 cents sharp, so the reading shown comes from the window low-passed at 4.5 times the note's pitch (two biquads, run on every sample so they're settled), leaving the first few partials, which is what the ear judges. The unfiltered window names the note and moves the filter when the note is more than three quarters of an octave from it; a filtered reading is shown only when it agrees on the note, and a new note only once three readings agree (the first windows hold the pick's attack). The median of the last five steadies it, and the noise gate (the one the gestures use) keeps hum and muted strings blank. On sines from 31 Hz to 1.3 kHz it's within 0.03 cents; on synthetic plucks it named the right note every time (66 on bass from low B, 44 on guitar up to E6) and came within 2 cents of the string's first partial on bass and 0.7 on guitar; through a run from low B up to E5 and back, each note's first reading was within 4 cents. Two analyses every 40 ms take about 8 % of a core while it's on.
 
 ## Development
 
@@ -127,10 +144,15 @@ node test/run-wav.js take.wav bass   # run the engine over your own recording (1
 node test/trace-chord.js bass bassFinger 43,45,50   # frame-by-frame view of one voicing
 python3 test/e2e.py           # real Chrome, fake microphone, local test video (see header for setup)
 python3 test/pwa_check.py     # installable? controlled by the service worker? starts with the server stopped?
+python3 test/gestures_ui_e2e.py   # choosing triggers, the tuner (fake microphone playing a bass) and the folding
+                              # descriptions in Chrome; makes e2e/tuner.wav with test/make-tuner-wav.js if missing
 xvfb-run python3 test/desktop_e2e.py   # the packaged Linux app: fake microphone, local test video, single window
 npm run test:stems            # stem separation's STFT, chunking and weight reading
+npm run test:triggers         # other chords as switch triggers, on synthetic bass and guitar (about 8 min)
+npm run test:tuner            # tuner accuracy on sines and plucks, low B to E6
 python3 test/stems_e2e.py     # separating, the mixer, notes from a stem, exporting stems, the kept model (Chrome)
 xvfb-run python3 test/desktop_stems_e2e.py   # the same in the packaged app: threads, no software GPU
+xvfb-run python3 test/desktop_migrate.py     # the packaged app carries Chord Remote's settings folder over
 ```
 
 The stems tests use stand-in weights in the official format (random values, made by `tools/demucs/reference.py weights /tmp/fakehf/hf`, which needs PyTorch and demucs as described in `tools/demucs/export.py`) from a local stand-in for Hugging Face. To check the separation against Demucs itself: `python tools/demucs/reference.py stems 20 /tmp/ref/s20 /tmp/fakehf/hf`, then `node --no-warnings test/stems_ref.mjs /tmp/ref/s20 /tmp/fakehf/hf`. `python tools/demucs/export.py` remakes `src/stems/`.
@@ -153,6 +175,7 @@ The desktop app (`desktop/main.js`) is the same page in an Electron window. It s
 ## Third-party code and fonts
 
 - Signalsmith Stretch 1.3.2, © 2022 Geraint Luff / Signalsmith Audio Ltd., MIT licence (`src/vendor/SignalsmithStretch-LICENSE.txt`); the web wrapper is patched as described above.
-- Archivo, SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
+- PP Kyoto Medium, © 2023 Pangram Pangram (designed by Caio Kondo), the app's typeface, bundled unchanged. It is not open source: Pangram Pangram's licence decides where it may be used, so check it before giving the app, or this repository, to anyone else.
+- Archivo, SIL Open Font License 1.1 (`src/fonts/OFL.txt`), for figures and anything PP Kyoto lacks.
 - ONNX Runtime Web 1.31.1, © Microsoft Corporation, MIT licence (`src/vendor/onnxruntime-LICENSE.txt`).
-- Demucs (the network in `src/stems/htdemucs.onnx`, exported without weights), © Meta Platforms, MIT licence. The htdemucs_ft weights aren't part of Chord Remote: the app downloads them from the Demucs author's Hugging Face repository when you first separate stems. Their terms are less clear than the code's (the original release called the pretrained models research use, following the MUSDB training data), so check them before building anything you sell on them.
+- Demucs (the network in `src/stems/htdemucs.onnx`, exported without weights), © Meta Platforms, MIT licence. The htdemucs_ft weights aren't part of Chord Feature: the app downloads them from the Demucs author's Hugging Face repository when you first separate stems. Their terms are less clear than the code's (the original release called the pretrained models research use, following the MUSDB training data), so check them before building anything you sell on them.

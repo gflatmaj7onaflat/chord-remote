@@ -2,9 +2,9 @@
 # attaches over the DevTools protocol and checks that the gestures drive a local video.
 # Needs: npm run dist:linux; pip install playwright; the e2e/ files described in test/e2e.py; Xvfb
 # when there is no display (xvfb-run python3 test/desktop_e2e.py).
-# APP=path/to/chord-remote picks another binary (default dist/linux-unpacked/chord-remote).
+# APP=path/to/chord-feature picks another binary (default dist/linux-unpacked/chord-feature).
 # For the AppImage without FUSE, point APP at a script running
-#   NO_CLEANUP=1 exec dist/chord-remote-*.AppImage --appimage-extract-and-run "$@"
+#   NO_CLEANUP=1 exec dist/chord-feature-*.AppImage --appimage-extract-and-run "$@"
 # (without NO_CLEANUP the second-launch check deletes the running copy's files).
 import asyncio, json, os, subprocess, sys, time, urllib.request
 from playwright.async_api import async_playwright
@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e import run_gestures
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.environ.get('APP', os.path.join(ROOT, 'dist/linux-unpacked/chord-remote'))
+APP = os.environ.get('APP', os.path.join(ROOT, 'dist/linux-unpacked/chord-feature'))
 WAV = os.path.join(ROOT, 'e2e/performance.wav')
 PORT = 9333
 FLAGS = ['--remote-debugging-port=%d' % PORT, '--use-fake-device-for-media-stream',
@@ -62,14 +62,15 @@ async def main():
                 install: document.querySelector('#install').hidden, ua: navigator.userAgent,
                 sw: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).length : 0,
                 title: document.title,
-                font: (await document.fonts.ready, [...document.fonts].filter(f => f.family.replace(/"/g, '') === 'Archivo').map(f => f.status)),
+                font: (await document.fonts.ready, [...document.fonts].filter(f => ['PP Kyoto', 'Archivo'].includes(f.family.replace(/"/g, '')) && f.status === 'loaded').map(f => f.family.replace(/"/g, '')).sort()),
                 fontRequests: performance.getEntriesByType('resource').filter(r => /font/.test(r.name)).map(r => r.name) })''')
             print('page:', json.dumps(env))
             check(env['url'] == 'http://127.0.0.1:47219/', 'served from the fixed local address (settings persist)')
             check((env['desktop'] or {}).get('platform') == sys.platform.replace('linux2', 'linux'), 'page knows it runs in the desktop app')
             check(env['install'] is True, 'no "Install app" button')
             check(env['sw'] == 0, 'no service worker registered')
-            check('loaded' in env['font'] and all(u.startswith('http://127.0.0.1') for u in env['fontRequests']), 'typeface loads from the app itself')
+            check(env['font'] == ['Archivo', 'PP Kyoto'] and all(u.startswith('http://127.0.0.1') for u in env['fontRequests']), 'both typefaces load from the app itself', env['font'])
+            check(env['title'] == 'Chord Feature', 'the window is called Chord Feature', env['title'])
             check('Electron' not in env['ua'] and 'Remote/' not in env['ua'] and 'Chrome/' in env['ua'], 'plain Chrome user agent')
 
             # a second launch must hand over to the running window and exit
@@ -89,16 +90,18 @@ async def main():
             await page.wait_for_timeout(2500)
             media = await page.evaluate('() => window.__chordRemote.app.media')
             check(bool(media and media.get('path')) and media['path'].endswith('song.mp4'), 'the app knows where an opened file lives (for projects)', media and media.get('path'))
-            # a project file next to its recording opens the recording through the app
-            proj = os.path.join(ROOT, 'e2e/desktop-test.chordremote')
-            with open(proj, 'w') as f:
-                json.dump({'app': 'Chord Remote', 'format': 1, 'media': {'kind': 'file', 'name': 'song.mp4', 'path': '/nowhere/song.mp4'}, 'doc': {'markers': [{'t': 2, 'type': 'S', 'label': 'Intro'}]}}, f)
-            r = await page.evaluate('async (p) => { const r = await window.chordRemoteDesktop.readProjectMedia(p); return r && { name: r.name, path: r.path, n: r.bytes ? r.bytes.byteLength : 0, missing: r.missing }; }', proj)
-            check(bool(r and r.get('n', 0) > 100000 and r.get('name') == 'song.mp4'), 'a project finds its recording beside it when the saved path is gone', r)
+            # a project file next to its recording opens the recording through the app (and one saved
+            # by Chord Remote, before the rename, still does)
+            for ext, name in (('chordfeature', 'Chord Feature'), ('chordremote', 'Chord Remote')):
+                proj = os.path.join(ROOT, 'e2e/desktop-test.' + ext)
+                with open(proj, 'w') as f:
+                    json.dump({'app': name, 'format': 1, 'media': {'kind': 'file', 'name': 'song.mp4', 'path': '/nowhere/song.mp4'}, 'doc': {'markers': [{'t': 2, 'type': 'S', 'label': 'Intro'}]}}, f)
+                r = await page.evaluate('async (p) => { const r = await window.chordRemoteDesktop.readProjectMedia(p); return r && { name: r.name, path: r.path, n: r.bytes ? r.bytes.byteLength : 0, missing: r.missing }; }', proj)
+                check(bool(r and r.get('n', 0) > 100000 and r.get('name') == 'song.mp4'), f'a .{ext} project finds its recording beside it when the saved path is gone', r)
+                os.remove(proj)
             bad = await page.evaluate('async () => window.chordRemoteDesktop.readProjectMedia("/etc/passwd")')
-            check(bad is None, 'only .chordremote project files can be asked for their recording', bad)
-            os.remove(proj)
-            # record a moment from the (fake) input: the take is kept as a WAV in Music/Chord Remote recordings
+            check(bad is None, 'only project files can be asked for their recording', bad)
+            # record a moment from the (fake) input: the take is kept as a WAV in Music/Chord Feature recordings
             await page.click('#recordBtn')
             await page.wait_for_selector('#pop [data-ok]:not([disabled])', timeout=8000)
             await page.click('#pop [data-ok]')
@@ -111,8 +114,8 @@ async def main():
                 if m and m.get('name', '').startswith('Recording'):
                     break
             path = m and m.get('path')
-            check(bool(path) and os.path.isfile(path) and 'Chord Remote recordings' in path and os.path.getsize(path) > 100000,
-                  'a recording is saved as a WAV file in Music/Chord Remote recordings', path)
+            check(bool(path) and os.path.isfile(path) and 'Chord Feature recordings' in path and os.path.getsize(path) > 100000,
+                  'a recording is saved as a WAV file in Music/Chord Feature recordings', path)
             if path and os.path.isfile(path):
                 os.remove(path)
             bad = await page.evaluate('async () => window.chordRemoteDesktop.saveAudio("not audio", { auto: true })')

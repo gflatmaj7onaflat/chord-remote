@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds app/, serves Chord Remote on http://localhost and opens it. YouTube refuses to embed in pages opened from disk,
+# Builds app/, serves Chord Feature on http://localhost and opens it. YouTube refuses to embed in pages opened from disk,
 # and installing it as an app needs it served once. Keep the port: settings are stored per address.
 cd "$(dirname "$0")" || exit 1
 if command -v node >/dev/null 2>&1; then

@@ -1,5 +1,5 @@
 /*!
- * Chord Remote gesture engine
+ * Chord Feature gesture engine
  *
  * Listens to one instrument signal and turns it into discrete gestures:
  *   chord classes  aug (augmented triad), dim (diminished triad or dim7), cluster (semitone double stop)
@@ -16,7 +16,9 @@
  *                     dB-weighted pitch-class profile
  *   chord          -> Pearson correlation against harmonic-aware templates for the
  *                     command chords AND for ordinary "decoy" chords, so a command only
- *                     fires when it beats everything a player normally plays
+ *                     fires when it beats everything a player normally plays. Which chord
+ *                     kinds are commands is an option (opts.commands); any of the decoys
+ *                     can be made one, and the rest stay decoys
  *   gating         -> one command per pick/strum, optional silence before it,
  *                     chord must hold, global cooldown
  *
@@ -103,7 +105,7 @@
   // The sus gesture is a dominant sus chord heard from the bass up (F/G = G F A C, C/D, G7sus4, Dm7/G).
   // It is checked on the notes themselves (_susCheck): F/G and F(add9) are the same pitch classes,
   // and only the bass note tells them apart.
-  const CHORD_GESTURES = ['aug', 'sus', 'dim', 'cluster'];
+  const CHORD_GESTURES = ['aug', 'sus', 'dim', 'cluster']; // the default command chords
   // What people play the rest of the time. A command must out-score all of these.
   const DECOYS = {
     note: [[0]], M2: [[0, 2]], m3: [[0, 3]], M3: [[0, 4]], P5: [[0, 5]], TT: [[0, 6]],
@@ -117,6 +119,9 @@
     aug: 'Augmented triad', sus: 'Sus chord (like F/G)', dim: 'Diminished chord', cluster: 'Semitone cluster',
     glissUp: 'Gliss up', glissDown: 'Gliss down',
   };
+  // every chord kind the recogniser knows, command or not, and the ones that can be learned
+  const KINDS = Object.assign({}, Object.fromEntries(Object.entries(COMMANDS).map(([k, d]) => [k, d.sets])), DECOYS);
+  const isChordKind = (k) => k === 'sus' || Object.prototype.hasOwnProperty.call(KINDS, k);
 
   // Chroma of one note including its harmonics, weighted the same way the analyser weights peaks.
   function noteProfile(o) {
@@ -135,11 +140,10 @@
       for (const iv of set) for (let k = 0; k < 12; k++) v[(root + iv + k) % 12] += prof[k];
       return centerNorm(v);
     };
+    const cmds = new Set(o.commands || CHORD_GESTURES);
     const out = [];
-    for (const [cls, def] of Object.entries(COMMANDS))
-      for (const set of def.sets) for (let r = 0; r < 12; r++) out.push({ cls, cmd: true, root: r, set, v: make(set, r) });
-    for (const [cls, sets] of Object.entries(DECOYS))
-      for (const set of sets) for (let r = 0; r < 12; r++) out.push({ cls, cmd: false, root: r, set, v: make(set, r) });
+    for (const [cls, sets] of Object.entries(KINDS))
+      for (const set of sets) for (let r = 0; r < 12; r++) out.push({ cls, cmd: cmds.has(cls), root: r, set, v: make(set, r) });
     return out;
   }
 
@@ -195,6 +199,7 @@
     gateDb: null,           // null = automatic noise gate
     noiseRefDb: null,       // measured hands-off noise level (see calibrate); the auto gate stays above it
     enabled: { aug: true, sus: true, dim: true, cluster: true, glissUp: true, glissDown: true },
+    commands: CHORD_GESTURES.slice(), // chord kinds that are gestures; 'sus' is the dominant-sus check
     dynRangeDb: 45,         // spectral peaks considered, below the loudest
     noteFloor: 0.3,         // a further note needs this fraction of the strongest note's salience
     cancelMin: 0.7,         // share of a found note's partial removed before looking for the next
@@ -213,14 +218,21 @@
     }
 
     setOptions(o) {
-      let rebuild = !this._ready;
+      let rebuild = !this._ready, retemplate = false;
       for (const [k, v] of Object.entries(o || {})) {
         if (v === undefined) continue;
         if (k === 'enabled') { Object.assign(this.opts.enabled, v); continue; }
+        if (k === 'commands') {
+          const next = [...new Set(v)].filter(isChordKind).sort();
+          if (next.join() !== (this.opts.commands || []).slice().sort().join()) retemplate = true;
+          this.opts.commands = next;
+          continue;
+        }
         if (STRUCTURAL.includes(k) && this.opts[k] !== v) rebuild = true;
         this.opts[k] = v;
       }
       if (rebuild) this._configure();
+      else if (retemplate) this.templates = buildTemplates(this.opts);
     }
 
     getLearned() {
@@ -231,12 +243,12 @@
     setLearned(obj) {
       this.learned = {};
       for (const [k, v] of Object.entries(obj || {})) {
-        if (CHORD_GESTURES.includes(k) && Array.isArray(v) && v.length === 12) this.learned[k] = centerNorm(Float64Array.from(v));
+        if (isChordKind(k) && Array.isArray(v) && v.length === 12) this.learned[k] = centerNorm(Float64Array.from(v));
       }
     }
     forget(cls) { delete this.learned[cls]; }
     learn(cls) {
-      if (!CHORD_GESTURES.includes(cls)) throw new Error('Only chord gestures can be learned');
+      if (!isChordKind(cls)) throw new Error('Only chords can be learned');
       this.learning = { cls, startT: this.samples / this.sr, onsetId: null, acc: new Float64Array(12), n: 0 };
     }
     cancelLearn() { this.learning = null; }
@@ -619,6 +631,22 @@
     // Dominant sus heard from the bass up: the lowest note is the root, the chord has its b7 and its 4th
     // and/or 9th, and no 3rd. F/G (G F A C), C/D, G7sus4 (G C D F), Dm7/G and a G-C-F quartal stack all pass;
     // F(add9) (same pitch classes as F/G, F in the bass), plain sus2/sus4 triads and G9 (has B) do not.
+    // A chord made a trigger in place of a built-in one has to be played whole: each of its notes heard as a
+    // note at least half as loud as the loudest. Overtones can stand in for a missing note well enough to win
+    // the correlation (B D F's D rings an A, so it looks like B D F A), and a trigger chord would then fire on
+    // a smaller chord inside it; so a note exactly where a lower note's 3rd, 5th, 6th or 7th harmonic falls
+    // counts only when it rings as loud as a played note. The built-in chords keep their own tuning, and a
+    // taught shape is trusted.
+    _whole(c, b) {
+      if (CHORD_GESTURES.includes(b.cls) || b.learned) return true;
+      const ns = c.notes;
+      const real = (n) => n.w >= 0.75 || !ns.some((d) => [19, 28, 31, 34].includes(n.midi - d.midi));
+      for (const iv of b.set) {
+        const pc = (b.root + iv) % 12;
+        if (!ns.some((n) => ((n.midi % 12) + 12) % 12 === pc && n.w >= 0.5 && real(n))) return false;
+      }
+      return true;
+    }
     _susCheck(c) {
       const notes = c.notes;
       if (!notes.length) return null;
@@ -789,13 +817,13 @@
       let sus = null, mine = null;
       if (c && c.notes.length) {
         info = this._classify(c.chroma);
-        sus = this._susCheck(c);
+        sus = this.opts.commands.includes('sus') ? this._susCheck(c) : null;
         const vm = this._voicingMatch(c);
         mine = vm && vm.v;
         if (!moving) {
           if (vm) cls = vm.sure ? 'v:' + mine.id : null; // one of your voicings: more specific than any built-in chord
           else if (sus) cls = 'sus';
-          else if (info && info.best.cmd && info.best.score >= o.threshold && info.margin >= o.margin) cls = info.best.cls;
+          else if (info && info.best.cmd && info.best.score >= o.threshold && info.margin >= o.margin && this._whole(c, info.best)) cls = info.best.cls;
         }
       }
       this.monitor.moving = moving;
@@ -810,7 +838,7 @@
           : { cls: info.best.cls, cmd: info.best.cmd, name: chordName(info.best, c.lowest), score: info.best.score, margin: info.margin, learned: !!info.best.learned };
         m.notes = c.notes.map((nt) => nt.midi).sort((a, b) => a - b);
         m.cmdScores = {};
-        for (const k of Object.keys(COMMANDS)) m.cmdScores[k] = info.by[k] ? info.by[k].score : 0;
+        for (const k of this.opts.commands) if (k !== 'sus') m.cmdScores[k] = info.by[k] ? info.by[k].score : 0;
         m.cmdScores.sus = sus ? 1 : 0;
       } else {
         m.chroma = null; m.chord = null; m.cmdScores = {}; m.notes = null;
@@ -841,7 +869,7 @@
       }
       m.hint = null; m.holdFrac = 0;
       if (!cls) return;
-      if (mine ? !mine.enabled : !o.enabled[cls]) { m.hint = 'unmapped'; return; }
+      if (mine ? !mine.enabled : o.enabled[cls] === false) { m.hint = 'unmapped'; return; }
       if (on && on.fired) { m.hint = on.firedGesture === cls ? 'sent' : 'not a fresh strum'; return; }
       // recognised long after its pluck = probably a later chord strummed into the ringing one, without
       // a clear energy jump; don't let it inherit the first pluck's silence
@@ -922,7 +950,7 @@
       for (const [dir, name] of [[1, 'glissUp'], [-1, 'glissDown']]) {
         if (fresh) this.trk[name].anchorY = null;
         const hit = this._track(this.trk[name], dir * sm, t, p.conf);
-        if (hit && armed && o.enabled[name]) this._fire(name, t, events, { span: +hit.span.toFixed(1), ms: Math.round(hit.ms) });
+        if (hit && armed && o.enabled[name] !== false) this._fire(name, t, events, { span: +hit.span.toFixed(1), ms: Math.round(hit.ms) });
       }
     }
 
@@ -964,5 +992,5 @@
     }
   }
 
-  return { Engine, DEFAULTS, COMMANDS, CHORD_GESTURES, DECOYS, GESTURES, PC, chordName, makeFFT, centerNorm };
+  return { Engine, DEFAULTS, COMMANDS, CHORD_GESTURES, DECOYS, KINDS, GESTURES, PC, chordName, makeFFT, centerNorm };
 });

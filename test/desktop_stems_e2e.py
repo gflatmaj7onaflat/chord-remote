@@ -8,7 +8,7 @@ import asyncio, json, os, subprocess, sys, time, urllib.request
 from playwright.async_api import async_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.environ.get('APP', os.path.join(ROOT, 'dist/linux-unpacked/chord-remote'))
+APP = os.environ.get('APP', os.path.join(ROOT, 'dist/linux-unpacked/chord-feature'))
 HF_DIR = os.environ.get('HF_DIR', '/tmp/fakehf')
 PORT, HF_PORT = 9334, 8792
 FLAGS = ['--remote-debugging-port=%d' % PORT] + (['--no-sandbox'] if os.geteuid() == 0 else [])

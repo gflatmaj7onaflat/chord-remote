@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chord Remote</title>
+<title>Chord Feature</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d2c52'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23ff4b3e'/%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#1d2c52">
@@ -14,13 +14,13 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
 </head>
 <body>
 <header class="top">
-  <div class="brand">Chord Remote</div>
+  <div class="brand">Chord Feature</div>
   <nav class="tabs" role="tablist" aria-label="Screens">
     <button type="button" role="tab" id="tab-track" aria-controls="screen-track" aria-selected="true">Track</button>
     <button type="button" role="tab" id="tab-pedals" aria-controls="screen-pedals" aria-selected="false">Footswitches</button>
   </nav>
   <form class="src" id="srcForm" autocomplete="off">
-    <label class="btn" for="file" title="Open an audio or video file, or a saved project (Ctrl+O)">Open…<input id="file" type="file" accept="audio/*,video/*,.chordremote,.mkv,.flac,.opus" hidden></label>
+    <label class="btn" for="file" title="Open an audio or video file, or a saved project (Ctrl+O)">Open…<input id="file" type="file" accept="audio/*,video/*,.chordfeature,.chordremote,.mkv,.flac,.opus" hidden></label>
     <input id="url" type="text" placeholder="Paste a YouTube link" spellcheck="false" aria-label="YouTube link">
     <button type="submit">Load</button>
   </form>
@@ -29,7 +29,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
   <button type="button" id="exportBtn" title="Save the selection or the whole track as a WAV file, with speed, pitch, mix and EQ applied">Export</button>
   <button type="button" class="gled" id="gled" title="Gestures: not listening. Open the Footswitches tab to start." aria-label="Gesture input status"><span class="led"></span><span id="gledText">Gestures off</span></button>
   <button type="button" id="openSettings" aria-controls="drawer" aria-expanded="false">Settings</button>
-  <button id="install" type="button" hidden title="Add Chord Remote to your app launcher">Install app</button>
+  <button id="install" type="button" hidden title="Add Chord Feature to your app launcher">Install app</button>
 </header>
 
 <main id="screen-track" class="screen track" role="tabpanel" aria-labelledby="tab-track">
@@ -83,13 +83,13 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <div class="wave-empty" id="waveEmpty"></div>
     </div>
     <div class="empty" id="empty">
-      <h1>Open a recording to work on</h1>
-      <p>Audio and video files get the full set of tools: slow down without changing pitch, shift pitch and tuning, a waveform with section, measure and beat markers, stored loops and notes. YouTube links get speed, loops, markers and notes.</p>
+      <h1 data-desc-head="empty" data-desc-label="opening a recording">Open a recording to work on</h1>
+      <p data-desc="empty">Audio and video files get the full set of tools: slow down without changing pitch, shift pitch and tuning, a waveform with section, measure and beat markers, stored loops and notes. YouTube links get speed, loops, markers and notes.</p>
       <div class="empty-actions">
         <label class="btn primary" for="file">Open a file</label>
         <span>or paste a YouTube link above, or drop a file anywhere on this window.</span>
       </div>
-      <p class="sub">Your instrument can run the transport too: set that up on the <button type="button" class="linkish" id="gotoPedals">Footswitches</button> tab.</p>
+      <p class="sub" data-desc="empty">Your instrument can run the transport too: set that up on the <button type="button" class="linkish" id="gotoPedals">Footswitches</button> tab.</p>
     </div>
   </div>
 
@@ -124,6 +124,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <button type="button" role="tab" data-page="stems">Stems</button>
         <button type="button" role="tab" data-page="misc">Loops</button>
       </div>
+      <span class="fx-disc" data-desc-head="fx" data-desc-label="these effects"></span>
       <button type="button" class="fx-close" id="fxClose" aria-label="Close effects">Close</button>
     </div>
     <div class="fx-page" data-page="speed">
@@ -134,7 +135,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <button type="button" id="fxHalf" title="Half speed, again to go back">Half speed</button>
         <label class="numfield">Exact <input type="number" id="fxSpeedNum" min="5" max="200" step="1"> %</label>
       </div>
-      <p class="fx-note" id="fxSpeedNote">Slowing down keeps the pitch.</p>
+      <p class="fx-note" id="fxSpeedNote" data-desc="fx">Slowing down keeps the pitch.</p>
     </div>
     <div class="fx-page" data-page="tuning" hidden>
       <div class="big num" id="fxPitchBig">0 st</div>
@@ -150,14 +151,15 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <div class="fx-row"><button type="button" id="fxPitchReset">Reset pitch and tuning</button></div>
       <h4>The recording’s tuning</h4>
       <div class="fx-row"><button type="button" id="findTuning">Measure it</button></div>
-      <p class="fx-note" id="tuneResult">Measures how far the recording sits from A = 440 (the selection, or the whole track).</p>
+      <p class="fx-note" data-desc="fx">Measures how far the recording sits from A = 440 (the selection, or the whole track).</p>
+      <p class="fx-note" id="tuneResult" aria-live="polite"></p>
       <label class="fx-field"><span>Name notes for</span><select id="transpose"></select></label>
       <h4>Reference tone</h4>
       <div class="fx-row">
         <select id="toneNote" aria-label="Reference note"></select>
         <button type="button" id="toneBtn" aria-pressed="false">Play tone</button>
       </div>
-      <p class="fx-note" id="fxTuneNote">Shift by semitones to play along in another key; fine-tune to match a recording that isn't at A = 440.</p>
+      <p class="fx-note" id="fxTuneNote" data-desc="fx">Shift by semitones to play along in another key; fine-tune to match a recording that isn't at A = 440.</p>
     </div>
     <div class="fx-page" data-page="eq" hidden>
       <div class="fx-row">
@@ -166,7 +168,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <button type="button" id="eqFlat">Flat</button>
       </div>
       <canvas id="eqCanvas" class="eqc" aria-label="31-band EQ. Drag the bars up or down."></canvas>
-      <p class="fx-note" id="eqNote">Drag across the bars to boost or cut. Cuts go down to −30 dB, enough to pull one part out of a mix. Double-click a bar to reset it.</p>
+      <p class="fx-note" id="eqNote" data-desc="fx">Drag across the bars to boost or cut. Cuts go down to −30 dB, enough to pull one part out of a mix. Double-click a bar to reset it.</p>
     </div>
     <div class="fx-page" data-page="mix" hidden>
       <div class="seg" role="radiogroup" aria-label="Stereo mix" id="mixMode">
@@ -175,13 +177,13 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <label class="fx-field" id="panField"><span>Mono mix <output id="oPan">centre</output></span>
         <input type="range" id="mixPan" min="-100" max="100" step="1"></label>
       <label class="check" id="keepLowField"><input type="checkbox" id="keepLow"> Keep the bass and kick drum (below 160 Hz)</label>
-      <p class="fx-note" id="mixNote"></p>
+      <p class="fx-note" id="mixNote" data-desc="fx"></p>
     </div>
     <div class="fx-page" data-page="stems" hidden>
       <div id="stemsIdle">
-        <p class="fx-note lead">Split the recording into vocals, drums, bass and everything else, then turn each one up, down or off. The stems follow the speed, pitch, loops and EQ like the recording does.</p>
+        <p class="fx-note lead" data-desc="fx">Split the recording into vocals, drums, bass and everything else, then turn each one up, down or off. The stems follow the speed, pitch, loops and EQ like the recording does.</p>
         <div class="fx-row"><button type="button" class="primary" id="stemsGo">Separate stems</button></div>
-        <p class="fx-note" id="stemsIdleNote"></p>
+        <p class="fx-note" id="stemsIdleNote" data-desc="fx"></p>
       </div>
       <div id="stemsRun" hidden>
         <div class="progress" aria-hidden="true"><b id="stemsBar"></b></div>
@@ -211,18 +213,19 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
 <main id="screen-pedals" class="screen pedals" role="tabpanel" aria-labelledby="tab-pedals" hidden>
   <div class="pedals-head">
     <div>
-      <h2>Footswitches</h2>
-      <p>Play a gesture on your instrument to run its action. Mute the strings for a moment first, so ordinary playing never triggers anything.</p>
+      <h2 data-desc-head="pedals">Footswitches</h2>
+      <p data-desc="pedals">Play a gesture on your instrument to run its action. Mute the strings for a moment first, so ordinary playing never triggers anything.</p>
     </div>
     <label class="arm" title="When off, gestures light up but leave the player alone"><input type="checkbox" id="armed"> Gestures control the player</label>
   </div>
   <div class="board" id="board" aria-label="Gesture switches"></div>
+  <div class="board-foot"><button type="button" class="linkish" id="trigReset" hidden>Restore the default triggers</button></div>
 
   <section class="mine" aria-labelledby="mineHead">
     <div class="mine-head">
-      <h3 id="mineHead">Your voicings</h3>
-      <p>Each fires when you play exactly its notes from the bass up: the same intervals and spacing, so another inversion or spread of the same chord doesn’t count. A voicing of the same chord as a switch above takes over for that exact voicing.</p>
-      <p>Set one to <b>Jump, then play a note</b> to skip through the track: right after it, pluck E for the start, F for 10%, F♯ for 20% and so on up to C♯ for 90% (frets 0 to 9 on the E string, any octave).</p>
+      <h3 id="mineHead" data-desc-head="mine">Your voicings</h3>
+      <p data-desc="mine">Each fires when you play exactly its notes from the bass up: the same intervals and spacing, so another inversion or spread of the same chord doesn’t count. A voicing of the same chord as a switch above takes over for that exact voicing.</p>
+      <p data-desc="mine">Set one to <b>Jump, then play a note</b> to skip through the track: right after it, pluck E for the start, F for 10%, F♯ for 20% and so on up to C♯ for 90% (frets 0 to 9 on the E string, any octave).</p>
     </div>
     <div class="board mine-list" id="mineList" aria-label="Your voicings"></div>
   </section>
@@ -250,36 +253,45 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <div id="chanHint" class="hint" hidden></div>
     </section>
 
+    <section class="panel tuner" aria-labelledby="tunerHead">
+      <div class="panel-top"><h3 id="tunerHead" data-desc-head="tuner">Tuner</h3><button type="button" id="tuneBtn" aria-pressed="false">Tune</button></div>
+      <div class="tn-read" id="tnRead"><span class="tn-note" id="tnNote">–</span><span class="tn-oct" id="tnOct"></span></div>
+      <div class="tn-strip" id="tnStrip" aria-hidden="true"></div>
+      <div class="tn-scale" aria-hidden="true"><span>♭</span><span>in tune</span><span>♯</span></div>
+      <div class="meta"><span id="tnCents" class="num">Off</span><span id="tnHz" class="num"></span></div>
+      <p class="dim" id="tnDesc" data-desc="tuner">Gestures pause while the tuner is on, and it switches off when you leave this page. Notes are named against the tuning reference under Detection: <span id="tnRef">A = 440 Hz</span>.</p>
+    </section>
+
     <section class="panel">
-      <h3>Hearing</h3>
+      <h3 data-desc-head="hearing">Hearing</h3>
       <div class="readout idle" id="readout">–</div>
       <div class="notes num" id="notes"></div>
       <div class="pcs" id="pcs" aria-hidden="true"></div>
       <div class="hold" aria-hidden="true"><b id="holdfill"></b></div>
       <p class="status" id="status">Press Start listening, then play something.</p>
       <canvas id="trace" aria-hidden="true"></canvas>
-      <div class="trace-cap">Pitch over the last 3 seconds. Slides show up here.</div>
+      <div class="trace-cap" data-desc="hearing">Pitch over the last 3 seconds. Slides show up here.</div>
     </section>
 
     <section class="panel">
-      <h3>Detection</h3>
+      <h3 data-desc-head="detect">Detection</h3>
       <label class="field"><span>Sensitivity <output id="o-sens"></output></span><input type="range" id="sens" min="1" max="10" step="1">
-        <small>Higher accepts sloppier gestures but also triggers more by accident.</small></label>
+        <small data-desc="detect">Higher accepts sloppier gestures but also triggers more by accident.</small></label>
       <label class="field"><span>Hold <output id="o-hold"></output></span><input type="range" id="hold" min="60" max="500" step="10">
-        <small>How long a chord has to ring before it counts.</small></label>
+        <small data-desc="detect">How long a chord has to ring before it counts.</small></label>
       <label class="field"><span>Silence before a gesture <output id="o-quiet"></output></span><input type="range" id="quiet" min="0" max="800" step="20">
-        <small>Mute the strings this long first. 0 turns it off.</small></label>
+        <small data-desc="detect">Mute the strings this long first. 0 turns it off.</small></label>
       <label class="field"><span>Gliss distance <output id="o-span"></output></span><input type="range" id="span" min="2" max="12" step="1"></label>
       <label class="field"><span>Gliss time limit <output id="o-gtime"></output></span><input type="range" id="gtime" min="150" max="900" step="25">
-        <small>Covering that distance more slowly counts as playing notes.</small></label>
+        <small data-desc="detect">Covering that distance more slowly counts as playing notes.</small></label>
       <label class="field"><span>Gap between commands <output id="o-cool"></output></span><input type="range" id="cool" min="150" max="2000" step="50"></label>
       <label class="field"><span>Tuning reference <output id="o-ref"></output></span><input type="range" id="ref" min="430" max="450" step="1"></label>
     </section>
 
     <section class="panel">
-      <h3>Taught chords</h3>
+      <h3 data-desc-head="taught">Taught chords</h3>
       <div id="taught"></div>
-      <small class="dim">Teach records how you play a switch’s chord. It’s matched alongside the built-in recogniser. For a trigger that is one exact voicing, add it under Your voicings.</small>
+      <small class="dim" data-desc="taught">Teach records how you play a switch’s chord. It’s matched alongside the built-in recogniser. For a trigger that is one exact voicing, add it under Your voicings.</small>
       <h3 class="gap">Recent gestures</h3>
       <ol class="log" id="log"></ol>
     </section>
@@ -288,8 +300,8 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
 
 <dialog class="vdlg" id="vdlg" aria-labelledby="vdlgTitle">
   <div class="vdlg-in">
-    <div class="vdlg-head"><h3 id="vdlgTitle">New voicing</h3><button type="button" data-close>Cancel</button></div>
-    <p class="dim">Click the keys you play, or press Fill from my instrument and strum it. Its lowest note is the bass.</p>
+    <div class="vdlg-head"><h3 data-desc-head="vdlg" data-desc-label="voicings"><span id="vdlgTitle">New voicing</span></h3><button type="button" data-close>Cancel</button></div>
+    <p class="dim" data-desc="vdlg">Click the keys you play, or press Fill from my instrument and strum it. Its lowest note is the bass.</p>
     <div class="pkeys" id="vKeys" role="group" aria-label="Notes of the voicing"></div>
     <div class="vsel"><b id="vNotes">No notes yet</b><span id="vShape"></span></div>
     <div class="vrow">
@@ -321,23 +333,23 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <div class="tc-grid" id="tcGrid"></div>
     <p class="dim" id="tcWarn" aria-live="polite"></p>
   </div>
-  <h3>Playback</h3>
+  <h3 data-desc-head="s-play">Playback</h3>
   <label class="field"><span>Skip step <output id="o-step"></output></span><input type="range" id="step" min="1" max="30" step="1">
-    <small>How far Back and Forward jump.</small></label>
+    <small data-desc="s-play">How far Back and Forward jump.</small></label>
   <label class="field"><span>Speed presets</span><input type="text" id="speeds" spellcheck="false">
-    <small>Percentages separated by spaces. They fill the toolbar, and the Next speed gesture steps through them. YouTube rounds to its own steps.</small></label>
+    <small data-desc="s-play">Percentages separated by spaces. They fill the toolbar, and the Next speed gesture steps through them. YouTube rounds to its own steps.</small></label>
   <label class="field check"><input type="checkbox" id="clickPlays"> Clicking the waveform starts playback there</label>
   <label class="field check"><input type="checkbox" id="followPlay"> Scroll the waveform to follow playback</label>
   <label class="field"><span>Beats per measure for new measures <output id="o-bpb"></output></span><input type="range" id="bpb" min="1" max="12" step="1"></label>
   <label class="field"><span>Play through</span><select id="outDev"><option value="">System default</option></select>
-    <small id="outDevNote">Which speakers or headphones the recording plays on. YouTube always uses the system default.</small></label>
-  <h3>Stems</h3>
+    <small id="outDevNote" data-desc="s-play">Which speakers or headphones the recording plays on. YouTube always uses the system default.</small></label>
+  <h3 data-desc-head="s-stems">Stems</h3>
   <label class="field"><span>Separate on</span><select id="stemDevice"><option value="auto">The graphics card when there is one</option><option value="cpu">The processor only</option></select>
-    <small>If separating on the graphics card gives odd results or crashes, use the processor: slower, but it always works.</small></label>
+    <small data-desc="s-stems">If separating on the graphics card gives odd results or crashes, use the processor: slower, but it always works.</small></label>
   <p class="dim" id="stemUsage"></p>
   <div class="fx-row"><button type="button" id="stemsClear">Delete kept stems</button><button type="button" id="modelClear">Delete the downloaded model</button></div>
-  <h3>Keyboard shortcuts</h3>
-  <small>Click a key to change it, then press the new key. Escape cancels.</small>
+  <h3 data-desc-head="s-keys">Keyboard shortcuts</h3>
+  <small data-desc="s-keys">Click a key to change it, then press the new key. Escape cancels.</small>
   <div class="keys" id="keys"></div>
   <div class="fx-row"><button type="button" id="keysReset">Restore default keys</button></div>
   <h3>Reset</h3>

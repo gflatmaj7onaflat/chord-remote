@@ -146,7 +146,7 @@ def strip(src, keys):
             e = t.external_data.add(); e.key = k; e.value = v
         off += (n * 4 + 63) // 64 * 64
     assert {e['key'] for e in entries} == keys, 'every weight must have its own initializer'
-    m.doc_string = 'HTDemucs (Demucs v4) without its weights; Chord Remote fills them in from the official safetensors.'
+    m.doc_string = 'HTDemucs (Demucs v4) without its weights; Chord Feature fills them in from the official safetensors.'
     onnx.save(m, OUT_GRAPH)
     manifest = {'model': 'htdemucs_ft', 'file': 'weights.bin', 'bytes': off,
                 'kwargs': json.load(open(KWARGS)), 'tensors': entries}

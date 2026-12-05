@@ -1,4 +1,4 @@
-// Chord Remote desktop app: the web app in its own window.
+// Chord Feature desktop app: the web app in its own window.
 //
 // The page is served by a tiny web server on 127.0.0.1 inside this process. YouTube embeds need a real
 // http origin (they refuse pages opened from disk), and 127.0.0.1 counts as a secure origin, so the
@@ -7,6 +7,7 @@
 const { app, BrowserWindow, session, shell, systemPreferences, ipcMain, dialog } = require('electron');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const PORT = 47219;
@@ -14,7 +15,7 @@ const ROOT = path.join(__dirname, '..', 'app');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
-  '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.otf': 'font/otf', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream',
 };
 const MEDIA_TYPES = {
@@ -22,9 +23,31 @@ const MEDIA_TYPES = {
   '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
 };
 
-app.setName('Chord Remote');
+app.setName('Chord Feature');
 // a plain Chrome user agent; some sites treat "Electron/…" as an unknown browser
-app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|ChordRemote|Chord ?Remote|chord-remote)\/\S+/gi, '');
+app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|Chord ?(Remote|Feature)|chord-(remote|feature))\/\S+/gi, '');
+
+// The app used to be called Chord Remote. Its folder (settings, gestures, voicings, per-recording
+// notes, kept stems, the stem model) moves over the first time Chord Feature starts. If Chord Remote
+// is still running from that folder, it has to close first; if the folder can't be moved, it's used
+// where it is.
+const OLD_DIR = path.join(app.getPath('appData'), 'Chord Remote');
+const emptyOrMissing = (d) => { try { return fs.readdirSync(d).length === 0; } catch (e) { return e.code === 'ENOENT'; } };
+function carryOver() {
+  const dir = app.getPath('userData');
+  // Electron makes an empty userData folder before this code runs, so an empty one is a new one
+  if (dir === OLD_DIR || !fs.existsSync(OLD_DIR) || !emptyOrMissing(dir)) return 'nothing';
+  try {
+    const m = /^(.*)-(\d+)$/.exec(fs.readlinkSync(path.join(OLD_DIR, 'SingletonLock')));
+    if (m && m[1] === os.hostname()) { process.kill(+m[2], 0); return 'running'; }
+  } catch (e) { /* no lock, or a stale one: Chord Remote isn't running */ }
+  try {
+    if (fs.existsSync(dir)) fs.rmdirSync(dir);
+    fs.renameSync(OLD_DIR, dir);
+    return 'moved';
+  } catch (e) { app.setPath('userData', OLD_DIR); return 'kept'; }
+}
+const carried = carryOver();
 // gestures start playback without a click on the page
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // stem separation: threads for the processor version (a web page gets them only when cross-origin
@@ -91,13 +114,13 @@ ipcMain.handle('project:save', async (e, text, opts) => {
   if (!fromApp(e) || typeof text !== 'string' || text.length > 20e6) return null;
   let target = opts && typeof opts.path === 'string' && projectPaths.has(opts.path) ? opts.path : null;
   if (!target) {
-    const name = String((opts && opts.suggestedName) || 'Untitled.chordremote').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120);
+    const name = String((opts && opts.suggestedName) || 'Untitled.chordfeature').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120);
     const r = await dialog.showSaveDialog(win, {
       title: 'Save project', defaultPath: path.join(app.getPath('music'), name),
-      filters: [{ name: 'Chord Remote project', extensions: ['chordremote'] }],
+      filters: [{ name: 'Chord Feature project', extensions: ['chordfeature', 'chordremote'] }],
     });
     if (r.canceled || !r.filePath) return null;
-    target = r.filePath.endsWith('.chordremote') ? r.filePath : r.filePath + '.chordremote';
+    target = /\.chord(feature|remote)$/i.test(r.filePath) ? r.filePath : r.filePath + '.chordfeature';
   }
   await fs.promises.writeFile(target, text, 'utf8');
   projectPaths.add(target);
@@ -105,10 +128,10 @@ ipcMain.handle('project:save', async (e, text, opts) => {
 });
 
 ipcMain.handle('project:media', async (e, projectPath) => {
-  if (!fromApp(e) || !/\.chordremote$/i.test(projectPath) || !path.isAbsolute(projectPath)) return null;
+  if (!fromApp(e) || !/\.chord(feature|remote)$/i.test(projectPath) || !path.isAbsolute(projectPath)) return null;
   let proj;
   try { proj = JSON.parse(await fs.promises.readFile(projectPath, 'utf8')); } catch (err) { return null; }
-  if (!proj || proj.app !== 'Chord Remote' || !proj.media || proj.media.kind !== 'file') return null;
+  if (!proj || !['Chord Feature', 'Chord Remote'].includes(proj.app) || !proj.media || proj.media.kind !== 'file') return null;
   projectPaths.add(projectPath);
   const name = path.basename(String(proj.media.name || ''));
   // where the project says, then next to the project (for projects moved together with their audio)
@@ -124,13 +147,13 @@ ipcMain.handle('project:media', async (e, projectPath) => {
   return { missing: true };
 });
 
-// exported audio goes where the user picks; recordings are kept in Music/Chord Remote recordings
+// exported audio goes where the user picks; recordings are kept in Music/Chord Feature recordings
 ipcMain.handle('audio:save', async (e, bytes, opts) => {
   if (!fromApp(e) || !(bytes instanceof Uint8Array) || bytes.length > 2e9) return null;
-  const name = String((opts && opts.name) || 'Chord Remote.wav').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150);
+  const name = String((opts && opts.name) || 'Chord Feature.wav').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150);
   let target;
   if (opts && opts.auto) {
-    const dir = path.join(app.getPath('music'), 'Chord Remote recordings');
+    const dir = path.join(app.getPath('music'), 'Chord Feature recordings');
     await fs.promises.mkdir(dir, { recursive: true });
     target = path.join(dir, name);
     for (let i = 2; fs.existsSync(target); i++) target = path.join(dir, name.replace(/(\.wav)?$/i, ` (${i}).wav`));
@@ -164,7 +187,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 920, minWidth: 820, minHeight: 600,
     backgroundColor: '#1d2c52',
-    title: 'Chord Remote',
+    title: 'Chord Feature',
     icon: path.join(__dirname, 'icon.png'),
     autoHideMenuBar: true,
     show: false,
@@ -188,7 +211,13 @@ function createWindow() {
   win.loadURL(appOrigin + '/');
 }
 
-if (!app.requestSingleInstanceLock()) {
+if (carried === 'running') {
+  app.whenReady().then(() => {
+    dialog.showMessageBoxSync({ type: 'info', title: 'Chord Feature', message: 'Chord Remote is still open',
+      detail: 'Chord Remote is now called Chord Feature. Quit Chord Remote, then open Chord Feature again: your settings, gestures, voicings and stems come along.' });
+    app.quit();
+  });
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {

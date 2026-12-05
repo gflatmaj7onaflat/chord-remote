@@ -1,4 +1,4 @@
-// Chord Remote: a Transcribe!-style practice player whose transport you can also play from your
+// Chord Feature: a Transcribe!-style practice player whose transport you can also play from your
 // instrument. This file wires the pieces together.
 import { $, $$, Emitter, clamp, esc, fmt, pitchLabel, debounce } from './util.js';
 import { loadSettings, saveSettings, defaultsKeeping } from './store.js';
@@ -18,6 +18,7 @@ import { THEMES, TOKENS, applyTheme, onTheme, baseColours, palette, contrast, va
 import { fingerprint, autoLoad, autoStore, projectText, parseProject, saveProjectFile } from './project.js';
 import { initStems, stemGains, STEMS } from './stems.js';
 import * as stemStore from './stemstore.js';
+import { initDisclosures } from './disclose.js';
 
 const app = new Emitter();
 app.S = loadSettings();
@@ -56,7 +57,7 @@ const WELCOME = empty.innerHTML;
 
 function showEmpty(kind, a, b) {
   empty.hidden = false;
-  if (kind === 'welcome') empty.innerHTML = WELCOME;
+  if (kind === 'welcome') { empty.innerHTML = WELCOME; if (app.disclosures) app.disclosures.wire(empty); }
   else if (kind === 'loading') empty.innerHTML = `<h1>Opening ${esc(a)}…</h1><p>Reading the audio and drawing the waveform.</p>`;
   else if (kind === 'error') empty.innerHTML = `<h1>${esc(a)}</h1><p>${b}</p><div class="empty-actions"><label class="btn primary" for="file">Open a file</label><span>or paste a YouTube link above.</span></div>`;
   else if (kind === 'locate') empty.innerHTML = `<h1>Find ${esc(a)}</h1><p>The project ${esc(b)} works on this recording, but it can’t be opened from where the project says it is. Open it and the markers, loops and notes come back.</p><div class="empty-actions"><label class="btn primary" for="file">Locate ${esc(a)}</label><button type="button" id="cancelLocate">Cancel</button></div>`;
@@ -116,7 +117,7 @@ function closeMedia() {
 async function openFile(file, opts) {
   if (!file) return;
   opts = opts || {};
-  if (/\.chordremote$/i.test(file.name)) return openProjectFile(file);
+  if (/\.chord(feature|remote)$/i.test(file.name)) return openProjectFile(file);
   const token = ++loadToken;
   const pending = app.pendingProject;
   closeMedia();
@@ -156,7 +157,7 @@ async function openFile(file, opts) {
     if (!ok) {
       URL.revokeObjectURL(url); video.removeAttribute('src');
       app.pendingProject = null;
-      showEmpty('error', 'This file won’t open', 'Chord Remote reads MP3, WAV, FLAC, OGG, M4A/AAC and Opus audio, and MP4 or WebM video. Convert other formats first, for example with <code>ffmpeg -i in.mkv out.mp4</code>.');
+      showEmpty('error', 'This file won’t open', 'Chord Feature reads MP3, WAV, FLAC, OGG, M4A/AAC and Opus audio, and MP4 or WebM video. Convert other formats first, for example with <code>ffmpeg -i in.mkv out.mp4</code>.');
       return;
     }
     backend = new MediaBackend(video);
@@ -174,7 +175,7 @@ async function openFile(file, opts) {
   app.stems.onOpen();
 }
 
-const FILE_HELP = 'YouTube refuses to play inside pages opened straight from disk. Use the desktop app, or run <code>./serve.sh</code> in the Chord Remote folder and open <code>http://localhost:8000/app/</code>.';
+const FILE_HELP = 'YouTube refuses to play inside pages opened straight from disk. Use the desktop app, or run <code>./serve.sh</code> in the app’s folder and open <code>http://localhost:8000/app/</code>.';
 const YT_ERRORS = {
   2: 'That link has a malformed video ID. Copy it again from the address bar.',
   5: 'YouTube could not play this video in the embedded player. Try another video.',
@@ -834,7 +835,7 @@ async function fillOutputs() {
   sel.innerHTML = '<option value="">System default</option>' + outs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Output ' + (i + 1))}</option>`).join('');
   sel.value = outs.some((d) => d.deviceId === S.outputDevice) ? S.outputDevice : '';
   sel.disabled = !(window.AudioContext && AudioContext.prototype.setSinkId);
-  if (sel.disabled) $('#outDevNote').textContent = 'This browser always plays through the system default output.';
+  if (sel.disabled) { $('#outDevNote').textContent = 'This browser always plays through the system default output.'; $('#outDevNote').classList.add('warn'); }
 }
 $('#outDev').addEventListener('change', (e) => { S.outputDevice = e.target.value; app.save(); if (outP) outP.then(applySink).catch(() => {}); else applySink(null); });
 function openDrawer() { fillOutputs(); renderStemUsage(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false; $('#openSettings').setAttribute('aria-expanded', 'true'); keys.render($('#keys')); $('#closeSettings').focus(); }
@@ -902,7 +903,7 @@ function statusbar(now, t) {
   const m = app.media;
   $('#sMedia').textContent = m ? (m.kind === 'youtube' ? 'YouTube: ' : '') + m.name + (P.kind === 'media' ? ' (simple mode)' : '') : '';
 }
-function updateTitle() { document.title = app.media ? `${app.media.name} – Chord Remote` : 'Chord Remote'; }
+function updateTitle() { document.title = app.media ? `${app.media.name} – Chord Feature` : 'Chord Feature'; }
 function updatePlayIcon(playing) {
   const want = playing ? 'M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z' : 'M4 2.5v11l9-5.5z';
   const icon = $('#ppIcon');
@@ -939,10 +940,11 @@ installBtn.addEventListener('click', async () => {
   try { await installPrompt.userChoice; } catch (e) { /* dismissed */ }
   installPrompt = null; installBtn.hidden = true;
 });
-window.addEventListener('appinstalled', () => { installBtn.hidden = true; app.toast('Installed', 'Chord Remote is in your app launcher now'); });
+window.addEventListener('appinstalled', () => { installBtn.hidden = true; app.toast('Installed', 'Chord Feature is in your app launcher now'); });
 
 // ----------------------------------------------------------------- start
 pedals = initFootswitches(app);
+app.disclosures = initDisclosures();
 const spec = initSpectrum(app);
 bindSettings(); renderPresets(); renderToolbar();
 setTab(S.tab === 'pedals' ? 'pedals' : 'track');

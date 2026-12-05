@@ -410,7 +410,7 @@ async def main():
             print('footswitches tab')
             await page.click('#tab-pedals'); await page.wait_for_timeout(300)
             await page.screenshot(path=E2E('t-pedals.png'))
-            opts = await page.evaluate("() => [...document.querySelector('#board select').options].map(o => o.value)")
+            opts = await page.evaluate("() => [...document.querySelector('#board select.act').options].map(o => o.value)")
             check('nextSection' in opts and 'loopMeasure' in opts and 'jumpNote' in opts and 'jump5' in opts, 'gestures can jump between sections, loop measures and jump to tenths', len(opts))
             await page.click('#tab-track')
 
@@ -441,7 +441,7 @@ async def main():
             check(await css('--ink') == '#a0a0a0' and first == '#a0a0a0', 'the scheme is back after a reload, before the app script runs', first)
             await page.click('#openSettings'); await page.wait_for_timeout(200)
             await page.click('#themes [data-theme=classic]'); await page.wait_for_timeout(150)
-            check(await css('--coat') == '#1d2c52', 'and back to the Chord Remote colours', await css('--coat'))
+            check(await css('--coat') == '#1d2c52', 'and back to the Chord Feature colours', await css('--coat'))
             await page.click('#closeSettings')
 
             check(not errors, 'no page errors', '; '.join(errors[:3]))

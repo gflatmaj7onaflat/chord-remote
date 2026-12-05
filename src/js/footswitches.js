@@ -3,18 +3,40 @@
 import { $, $$, PC, noteName } from './util.js';
 import { C } from './theme.js';
 import { initVoicings } from './voicings.js';
+import { Tuner, tuneTo } from './tuner.js';
 
 const CR = require('../engine.js');
 
-export const GESTURES = [
-  { id: 'aug', glyph: '+', name: 'Augmented', eg: 'C E G♯', chord: true },
-  { id: 'sus', glyph: 'sus', name: 'Sus chord', eg: 'like F/G: G + F A C', chord: true },
-  { id: 'glissDown', glyph: 'down', name: 'Gliss down', eg: 'a fifth or more' },
-  { id: 'glissUp', glyph: 'up', name: 'Gliss up', eg: 'a fifth or more' },
-  { id: 'dim', glyph: 'ring', name: 'Diminished', eg: 'B D F', chord: true },
-  { id: 'cluster', glyph: '♭2', name: 'Semitone', eg: 'E + F together', chord: true },
+// What can set off a switch: the six built-in gestures, then chords in any key that can take one's place.
+// Chords marked everyday turn up in songs, so they also fire when a phrase starts with them after a rest.
+export const TRIGGERS = [
+  { id: 'aug', glyph: '+', name: 'Augmented', eg: 'C E G♯', chord: true, group: 'Built-in gestures' },
+  { id: 'sus', glyph: 'sus', name: 'Sus chord', eg: 'like F/G: G + F A C', chord: true, group: 'Built-in gestures' },
+  { id: 'glissDown', glyph: 'down', name: 'Gliss down', group: 'Built-in gestures' },
+  { id: 'glissUp', glyph: 'up', name: 'Gliss up', group: 'Built-in gestures' },
+  { id: 'dim', glyph: 'ring', name: 'Diminished', eg: 'B D F', chord: true, group: 'Built-in gestures' },
+  { id: 'cluster', glyph: '♭2', name: 'Semitone', eg: 'E + F together', chord: true, group: 'Built-in gestures' },
+  { id: 'maj', glyph: 'maj', name: 'Major', eg: 'C E G', chord: true, group: 'Triads', everyday: true },
+  { id: 'min', glyph: 'm', name: 'Minor', eg: 'C E♭ G', chord: true, group: 'Triads', everyday: true },
+  { id: 'sus3', glyph: 'sus2', name: 'Sus2 or sus4', eg: 'C D G, or G C D', chord: true, group: 'Triads', everyday: true },
+  { id: 'dom7', glyph: '7', name: 'Dominant 7th', eg: 'C E G B♭', chord: true, group: 'Four-note chords', everyday: true },
+  { id: 'maj7', glyph: 'maj7', name: 'Major 7th', eg: 'C E G B', chord: true, group: 'Four-note chords', everyday: true },
+  { id: 'min7', glyph: 'm7', name: 'Minor 7th', eg: 'C E♭ G B♭', chord: true, group: 'Four-note chords', everyday: true },
+  { id: 'm7b5', glyph: 'ø7', name: 'Half-diminished', eg: 'B D F A', chord: true, group: 'Four-note chords' },
+  { id: 'mM7', glyph: 'mM7', name: 'Minor-major 7th', eg: 'C E♭ G B', chord: true, group: 'Four-note chords' },
+  { id: 'aug7', glyph: '+7', name: 'Augmented 7th', eg: 'C E G♯ B♭', chord: true, group: 'Four-note chords' },
+  { id: 'augM7', glyph: '+M7', name: 'Augmented major 7th', eg: 'C E G♯ B', chord: true, group: 'Four-note chords' },
+  { id: 'add9', glyph: 'add9', name: 'Add 9', eg: 'C D E G', chord: true, group: 'Four-note chords', everyday: true },
+  { id: 'madd9', glyph: 'madd9', name: 'Minor add 9', eg: 'C D E♭ G', chord: true, group: 'Four-note chords' },
+  { id: 'M2', glyph: '2', name: 'Whole tone', eg: 'C + D, any octave', chord: true, group: 'Two notes', everyday: true },
+  { id: 'm3', glyph: '♭3', name: 'Minor third', eg: 'C + E♭, any octave', chord: true, group: 'Two notes', everyday: true },
+  { id: 'M3', glyph: '3', name: 'Major third', eg: 'C + E, any octave', chord: true, group: 'Two notes', everyday: true },
+  { id: 'P5', glyph: '5', name: 'Fourth or fifth', eg: 'C + G, any octave', chord: true, group: 'Two notes', everyday: true },
+  { id: 'TT', glyph: '♭5', name: 'Tritone', eg: 'C + F♯, any octave', chord: true, group: 'Two notes' },
 ];
-const G = Object.fromEntries(GESTURES.map((g) => [g.id, g]));
+const T = Object.fromEntries(TRIGGERS.map((t) => [t.id, t]));
+// The six switches, named after their default trigger. A switch keeps its action when its trigger changes.
+export const SWITCHES = ['aug', 'sus', 'glissDown', 'glissUp', 'dim', 'cluster'];
 const INTERVALS = ['', 'a semitone', 'a whole tone', 'a minor third', 'a major third', 'a fourth', 'a tritone', 'a fifth', 'a minor sixth', 'a major sixth', 'a minor seventh', 'a major seventh', 'an octave', 'a minor ninth', 'a ninth', 'a minor tenth'];
 
 const WORKLET = `
@@ -46,15 +68,31 @@ export function initFootswitches(app) {
   const board = $('#board');
   const DESKTOP = app.desktop ? app.desktop.platform || 'unknown' : '';
 
+  // ---------------------------------------------------------- triggers
+  // S.triggers: switch -> what sets it off. Unknown or doubled-up entries (an older or hand-edited
+  // settings file) put every switch back on its own gesture.
+  function checkTriggers() {
+    const t = S.triggers && typeof S.triggers === 'object' ? S.triggers : {};
+    const kinds = SWITCHES.map((sw) => (T[t[sw]] ? t[sw] : sw));
+    S.triggers = Object.fromEntries(SWITCHES.map((sw, i) => [sw, new Set(kinds).size === kinds.length ? kinds[i] : sw]));
+  }
+  checkTriggers();
+  const trigOf = (sw) => S.triggers[sw];
+  const switchOf = (kind) => SWITCHES.find((sw) => S.triggers[sw] === kind) || null;
+  const isDefault = () => SWITCHES.every((sw) => S.triggers[sw] === sw);
+  const chordTriggers = () => SWITCHES.map(trigOf).filter((k) => T[k].chord);
+
   function engineOptions() {
     const s = +S.sensitivity;
     const enabled = {};
-    for (const g of GESTURES) enabled[g.id] = S.map[g.id] !== 'none';
+    for (const t of TRIGGERS) enabled[t.id] = false;
+    for (const sw of SWITCHES) enabled[trigOf(sw)] = S.map[sw] !== 'none';
     return {
       instrument: S.instrument, refA4: +S.refA4,
       threshold: 0.80 + 0.025 * (5 - s), margin: Math.max(0.005, 0.05 + 0.01 * (5 - s)),
       holdMs: +S.holdMs, quietMs: +S.quietMs, glissSpan: +S.glissSpan, glissMaxMs: +S.glissMaxMs,
       cooldownMs: +S.cooldownMs, gateDb: S.gateAuto ? null : +S.gateDb, noiseRefDb: S.noiseRefDb, enabled,
+      commands: chordTriggers(),
     };
   }
 
@@ -69,29 +107,59 @@ export function initFootswitches(app) {
     return html + (group ? '</optgroup>' : '');
   }
   function glissEg() { return INTERVALS[S.glissSpan] ? INTERVALS[S.glissSpan] + ' or more' : S.glissSpan + ' semitones or more'; }
-  function renderBoard() {
-    board.innerHTML = GESTURES.map((g) => `
-      <div class="sw" data-g="${g.id}">
-        <span class="led" aria-hidden="true"></span>
-        <div class="glyph" aria-hidden="true">${g.glyph === 'up' ? GLISS_SVG(true) : g.glyph === 'down' ? GLISS_SVG(false) : g.glyph === 'ring' ? RING_SVG : g.glyph}</div>
-        <div class="name">${g.name}</div>
-        <div class="eg">${g.id.startsWith('gliss') ? glissEg() : g.eg}</div>
-        <select aria-label="${g.name} does">${actionOptions(S.map[g.id])}</select>
-        <button type="button" class="cap" aria-label="Run the ${g.name} action now" title="Run this action now"></button>
-        ${g.chord ? `<button type="button" class="teach">${S.learned[g.id] ? 'Taught · teach again' : 'Teach how I play it'}</button>` : '<span class="spacer"></span>'}
-      </div>`).join('');
-    board.querySelectorAll('.sw').forEach((el) => {
-      const id = el.dataset.g;
-      el.querySelector('select').addEventListener('change', (e) => { S.map[id] = e.target.value; app.save(); applyEngine(); });
-      el.querySelector('.cap').addEventListener('click', () => trigger(id, { manual: true }));
-      const t = el.querySelector('.teach');
-      if (t) t.addEventListener('click', () => teach(id));
-    });
+  function triggerOptions(sw) {
+    let html = '', group = null;
+    for (const t of TRIGGERS) {
+      if (t.group !== group) { if (group) html += '</optgroup>'; group = t.group; html += `<optgroup label="${group}">`; }
+      html += `<option value="${t.id}"${t.id === trigOf(sw) ? ' selected' : ''}>${t.name}${t.id === sw && t.id !== trigOf(sw) ? ' (default)' : ''}</option>`;
+    }
+    return html + '</optgroup>';
   }
+  function renderBoard() {
+    board.innerHTML = SWITCHES.map((sw, i) => {
+      const t = T[trigOf(sw)];
+      return `
+      <div class="sw${t.id !== sw ? ' moved' : ''}" data-g="${sw}">
+        <span class="led" aria-hidden="true"></span>
+        <div class="glyph" aria-hidden="true">${t.glyph === 'up' ? GLISS_SVG(true) : t.glyph === 'down' ? GLISS_SVG(false) : t.glyph === 'ring' ? RING_SVG : t.glyph}</div>
+        <select class="trig" aria-label="Switch ${i + 1} is set off by" title="What sets this switch off">${triggerOptions(sw)}</select>
+        <div class="eg">${t.chord ? t.eg : glissEg()}</div>
+        <select class="act" aria-label="Switch ${i + 1} (${t.name}) does">${actionOptions(S.map[sw])}</select>
+        <button type="button" class="cap" aria-label="Run the ${t.name} action now" title="Run this action now"></button>
+        ${t.chord ? `<button type="button" class="teach">${S.learned[t.id] ? 'Taught · teach again' : 'Teach how I play it'}</button>` : '<span class="spacer"></span>'}
+      </div>`;
+    }).join('');
+    board.querySelectorAll('.sw').forEach((el) => {
+      const sw = el.dataset.g;
+      el.querySelector('select.trig').addEventListener('change', (e) => setTrigger(sw, e.target.value));
+      el.querySelector('select.act').addEventListener('change', (e) => { S.map[sw] = e.target.value; app.save(); applyEngine(); });
+      el.querySelector('.cap').addEventListener('click', () => trigger(sw, { manual: true }));
+      const t = el.querySelector('.teach');
+      if (t) t.addEventListener('click', () => teach(trigOf(sw)));
+    });
+    $('#trigReset').hidden = isDefault();
+  }
+  // A trigger already on another switch swaps places with this one, so every switch keeps its own.
+  function setTrigger(sw, kind) {
+    const old = trigOf(sw), other = switchOf(kind);
+    if (!T[kind] || kind === old) return;
+    S.triggers[sw] = kind;
+    if (other) S.triggers[other] = old;
+    app.save(); applyEngine(); renderBoard(); renderTeach();
+    const does = (s) => (ACTIONS[S.map[s]] ? ACTIONS[S.map[s]].label() : 'Nothing');
+    if (other) app.toast('Swapped', `${T[kind].name}: ${does(sw)}. ${T[old].name}: ${does(other)}.`);
+    else if (T[kind].everyday) app.toast(`${T[kind].name}: ${does(sw)}`, `${T[kind].name} is an everyday chord, so it also fires when a phrase starts with it after a rest.`);
+    else app.toast(`${T[kind].name}: ${does(sw)}`, T[old].name + (T[old].chord ? ' is an ordinary chord again' : ' does nothing now'));
+  }
+  $('#trigReset').addEventListener('click', () => {
+    S.triggers = Object.fromEntries(SWITCHES.map((sw) => [sw, sw]));
+    app.save(); applyEngine(); renderBoard(); renderTeach();
+    app.toast('Default triggers', 'Each switch is set off by its own gesture again');
+  });
   function refreshActionLabels() {
     board.querySelectorAll('.sw').forEach((el) => {
-      el.querySelector('select').innerHTML = actionOptions(S.map[el.dataset.g]);
-      if (el.dataset.g.startsWith('gliss')) el.querySelector('.eg').textContent = glissEg();
+      el.querySelector('select.act').innerHTML = actionOptions(S.map[el.dataset.g]);
+      if (!T[trigOf(el.dataset.g)].chord) el.querySelector('.eg').textContent = glissEg();
     });
     if (mine) mine.refreshActions();
   }
@@ -111,7 +179,7 @@ export function initFootswitches(app) {
   function trigger(id, detail) {
     const v = id.startsWith('v:') ? mine.find(id.slice(2)) : null;
     if (id.startsWith('v:') && !v) return; // deleted while it rang
-    const g = v ? { name: mine.label(v) } : G[id], action = v ? v.action : S.map[id];
+    const g = v ? { name: mine.label(v) } : T[trigOf(id)], action = v ? v.action : S.map[id];
     flash(id);
     let result;
     const heard = detail.manual ? 'switch pressed' : detail.name ? 'heard ' + detail.name : detail.span ? `heard a ${detail.span}-semitone gliss` : '';
@@ -161,7 +229,7 @@ export function initFootswitches(app) {
       } });
     } catch (e) {
       $('#listen').disabled = false;
-      const blocked = DESKTOP === 'darwin' ? 'Input access is blocked. Turn on Chord Remote in System Settings › Privacy & Security › Microphone, then press Start listening again.'
+      const blocked = DESKTOP === 'darwin' ? 'Input access is blocked. Turn on Chord Feature in System Settings › Privacy & Security › Microphone, then press Start listening again.'
         : DESKTOP === 'win32' ? 'Input access is blocked. Turn on “Let desktop apps access your microphone” in Settings › Privacy & security › Microphone, then press Start listening again.'
         : DESKTOP ? 'Input access is blocked by the system. Check that no other program holds the interface exclusively, then press Start listening again.'
         : 'Input access is blocked. Allow the microphone for this page in the address bar’s site settings, then press Start listening again.';
@@ -181,7 +249,9 @@ export function initFootswitches(app) {
       let x = l;
       if (S.channel === 'R') x = r;
       else if (S.channel === 'mix') { x = new Float32Array(l.length); for (let i = 0; i < l.length; i++) x[i] = 0.5 * (l[i] + r[i]); }
-      for (const ev of audio.engine.process(x)) onEngineEvent(ev);
+      // the engine keeps listening while the tuner is on (so nothing jumps when it goes off); its gestures are dropped
+      if (tuning) { audio.tuner.gateDb = Math.max(-70, audio.engine.monitor.gateDb); audio.tuner.push(x); } // quiet strings and hum stay blank
+      for (const ev of audio.engine.process(x)) if (!tuning || (ev.type !== 'gesture' && ev.type !== 'note')) onEngineEvent(ev);
       app.player.tick(performance.now()); // audio blocks keep arriving when the window is in the background; frames don't
     };
     let node;
@@ -197,6 +267,7 @@ export function initFootswitches(app) {
     src.connect(node); node.connect(sink);
     audio.ctx = ctx; audio.stream = stream; audio.running = true;
     audio.engine = new CR.Engine(ctx.sampleRate, engineOptions());
+    audio.tuner = new Tuner(ctx.sampleRate, { makeFFT: CR.makeFFT });
     audio.engine.setLearned(S.learned);
     audio.engine.setVoicings(mine.forEngine());
     audio.engine.calibrate(1.5);
@@ -207,7 +278,8 @@ export function initFootswitches(app) {
   function stopAudio() {
     if (audio.stream) audio.stream.getTracks().forEach((t) => t.stop());
     if (audio.ctx) audio.ctx.close().catch(() => {});
-    audio.ctx = audio.stream = audio.engine = null; audio.running = false;
+    audio.ctx = audio.stream = audio.engine = audio.tuner = null; audio.running = false;
+    if (tuning) setTuning(false);
     $('#listen').textContent = 'Start listening'; $('#listen').classList.add('primary');
     $('#mtext').textContent = 'Not listening'; $('#mgateText').textContent = '';
   }
@@ -232,7 +304,10 @@ export function initFootswitches(app) {
   function applyVoicings() { if (audio.engine) audio.engine.setVoicings(mine.forEngine()); }
 
   // ------------------------------------------------------ your voicings
-  mine = initVoicings(app, { actionOptions, trigger, engine: () => audio.engine, changed: applyVoicings });
+  mine = initVoicings(app, {
+    actionOptions, trigger, engine: () => audio.engine, changed: applyVoicings,
+    switchChords: () => chordTriggers().filter((k) => k !== 'sus').map((k) => ({ id: k, name: T[k].name, sets: CR.KINDS[k] })),
+  });
 
   // ------------------------------------------- jump: a voicing, then a note
   // E = start, F = 10% … C♯ = 90%: frets 0-9 on the E string, in any octave
@@ -240,6 +315,7 @@ export function initFootswitches(app) {
   let jumpUntil = 0;
   app.armJump = () => {
     if (!audio.engine) return 'Start listening first';
+    if (tuning) return 'The tuner is on';
     audio.engine.armNote(2);
     jumpUntil = performance.now() + 2000;
     return 'Play a note: E = start … C♯ = 90%';
@@ -272,6 +348,53 @@ export function initFootswitches(app) {
   instButtons.forEach((b) => b.addEventListener('click', () => { S.instrument = b.dataset.inst; app.save(); renderInst(); applyEngine(); }));
   function renderInst() { instButtons.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.inst === S.instrument))); }
 
+  // ------------------------------------------------------------- tuner
+  let tuning = false;
+  const tuneBtn = $('#tuneBtn'), tnRead = $('#tnRead'), tnNote = $('#tnNote'), tnOct = $('#tnOct'), tnCents = $('#tnCents'), tnHz = $('#tnHz');
+  const tnStrip = $('#tnStrip');
+  tnStrip.innerHTML = Array.from({ length: 21 }, (_, i) => `<i${i === 10 ? ' class="mid"' : ''}></i>`).join('');
+  const tnSegs = [...tnStrip.children];
+  function setTuning(on) {
+    tuning = !!on && !!audio.tuner;
+    if (tuning) {
+      audio.tuner.reset();
+      if (teaching) { audio.engine.cancelLearn(); clearTimeout(teaching.timer); teaching = null; renderTeach(); }
+      if (audio.engine) audio.engine.cancelNote();
+      jumpUntil = 0;
+    }
+    tuneBtn.setAttribute('aria-pressed', String(tuning));
+    tuneBtn.textContent = tuning ? 'Stop tuning' : 'Tune';
+    renderTuner(null);
+  }
+  tuneBtn.addEventListener('click', async (e) => {
+    e.currentTarget.blur();
+    if (tuning) { setTuning(false); return; }
+    if (!audio.running) await startAudio(S.deviceId);
+    if (audio.running) setTuning(true);
+  });
+  let tnShown = '';
+  function renderTuner(r) {
+    let note = '–', oct = '', cents = tuning ? 'Play a string' : 'Off', hz = '', lit = -1, inTune = false;
+    if (tuning && r) {
+      const t = tuneTo(r.hz, +S.refA4), c = Math.round(t.cents);
+      const name = noteName(t.note);
+      note = name.replace(/-?\d+$/, ''); oct = name.slice(note.length);
+      inTune = Math.abs(t.cents) < 2.5;
+      cents = inTune ? 'In tune' : (c > 0 ? '+' : c < 0 ? '−' : '') + Math.abs(c) + ' cents';
+      hz = r.hz.toFixed(r.hz < 100 ? 2 : 1) + ' Hz';
+      lit = Math.max(0, Math.min(20, 10 + Math.round(t.cents / 5)));
+    }
+    const key = [note, oct, cents, hz, lit, inTune].join('|');
+    if (key === tnShown) return;
+    tnShown = key;
+    tnNote.textContent = note; tnOct.textContent = oct; tnCents.textContent = cents; tnHz.textContent = hz;
+    tnRead.className = 'tn-read' + (note === '–' ? ' idle' : '') + (inTune ? ' intune' : '');
+    tnStrip.classList.toggle('intune', inTune);
+    tnSegs.forEach((el, i) => el.classList.toggle('on', i === lit && !inTune));
+  }
+  function renderTunerRef() { $('#tnRef').textContent = `A = ${S.refA4} Hz`; }
+  renderTunerRef();
+
   // ---------------------------------------------------------- teaching
   let teaching = null;
   function teach(id) {
@@ -284,16 +407,16 @@ export function initFootswitches(app) {
   function renderTeach() {
     board.querySelectorAll('.sw').forEach((el) => {
       const t = el.querySelector('.teach'); if (!t) return;
-      const id = el.dataset.g, on = teaching && teaching.id === id;
+      const id = trigOf(el.dataset.g), on = teaching && teaching.id === id;
       t.classList.toggle('on', !!on);
       t.textContent = on ? 'Strum it now' : S.learned[id] ? 'Taught · teach again' : 'Teach how I play it';
     });
     const box = $('#taught');
-    const ids = Object.keys(S.learned).filter((k) => G[k]);
+    const ids = Object.keys(S.learned).filter((k) => T[k] && T[k].chord);
     box.innerHTML = ids.length ? '' : '<p class="dim" style="margin:0">None yet.</p>';
     for (const id of ids) {
       const row = document.createElement('div'); row.className = 'taught-row';
-      const name = document.createElement('span'); name.textContent = G[id].name;
+      const name = document.createElement('span'); name.textContent = T[id].name + (switchOf(id) ? '' : ' (on no switch)');
       const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Forget';
       b.addEventListener('click', () => { delete S.learned[id]; app.save(); if (audio.engine) audio.engine.forget(id); renderTeach(); });
       row.append(name, b); box.appendChild(row);
@@ -301,7 +424,7 @@ export function initFootswitches(app) {
   }
 
   function onEngineEvent(ev) {
-    if (ev.type === 'gesture') trigger(ev.gesture, ev);
+    if (ev.type === 'gesture') { const sw = ev.gesture.startsWith('v:') ? ev.gesture : switchOf(ev.gesture); if (sw) trigger(sw, ev); }
     else if (ev.type === 'note') onJumpNote(ev);
     else if (ev.type === 'noteTimeout') { jumpUntil = 0; app.toast('No jump', 'No note within 2 seconds'); }
     else if (ev.type === 'noteCancelled') jumpUntil = 0;
@@ -317,8 +440,8 @@ export function initFootswitches(app) {
       if (teaching) clearTimeout(teaching.timer);
       teaching = null;
       S.learned = audio.engine.getLearned(); app.save(); renderTeach();
-      const rival = ev.rival > 0.9 && ev.rivalCls && !CR.COMMANDS[ev.rivalCls];
-      app.toast('Taught', G[ev.cls].name + (rival ? '. It sits close to an ordinary chord, so expect the odd false trigger.' : ''));
+      const rival = ev.rival > 0.9 && ev.rivalCls && !chordTriggers().includes(ev.rivalCls);
+      app.toast('Taught', T[ev.cls].name + (rival ? '. It sits close to an ordinary chord, so expect the odd false trigger.' : ''));
     } else if (ev.type === 'learnFailed') {
       if (teaching) clearTimeout(teaching.timer);
       teaching = null; renderTeach();
@@ -344,20 +467,22 @@ export function initFootswitches(app) {
   let gledState = '';
   function updateLed(now) {
     const waiting = audio.running && now < jumpUntil;
-    const st = !audio.running ? 'off' : waiting ? 'wait' : now < ledFireUntil ? 'fire' : 'on';
-    const text = !audio.running ? 'Gestures off' : waiting ? 'Play a note' : S.armed ? 'Gestures on' : 'Gestures muted';
+    const st = !audio.running ? 'off' : tuning ? 'on' : waiting ? 'wait' : now < ledFireUntil ? 'fire' : 'on';
+    const text = !audio.running ? 'Gestures off' : tuning ? 'Tuning' : waiting ? 'Play a note' : S.armed ? 'Gestures on' : 'Gestures muted';
     if (st + text !== gledState) {
       gledState = st + text;
       gled.className = 'gled ' + st;
       gledText.textContent = text;
-      gled.title = !audio.running ? 'Gestures: not listening. Open the Footswitches tab to start.' : S.armed ? 'Listening to your instrument. Click to see the footswitches.' : 'Listening, but gestures leave the player alone (switch it on in Footswitches).';
+      gled.title = !audio.running ? 'Gestures: not listening. Open the Footswitches tab to start.' : tuning ? 'The tuner is on, so gestures are paused.' : S.armed ? 'Listening to your instrument. Click to see the footswitches.' : 'Listening, but gestures leave the player alone (switch it on in Footswitches).';
     }
   }
 
   function frame(now, visible) {
+    if (tuning && !visible) setTuning(false); // leaving the page puts gestures back on
     updateLed(now);
     const eng = audio.engine;
     if (!visible) { if (eng) trace.push({ t: now, m: eng.monitor.midi }); while (trace.length && trace[0].t < now - 3000) trace.shift(); return; }
+    if (tuning) renderTuner(audio.tuner && audio.tuner.reading);
     if (eng) {
       const m = eng.monitor;
       const lv = S.channel === 'R' ? audio.lvl.R : S.channel === 'mix' ? Math.max(audio.lvl.L, audio.lvl.R) - 3 : audio.lvl.L;
@@ -396,13 +521,15 @@ export function initFootswitches(app) {
       $('#holdfill').style.width = m.candidate ? Math.round(m.holdFrac * 100) + '%' : '0';
       let line;
       const cand = m.candidate, cv = cand && cand.startsWith('v:') ? mine.find(cand.slice(2)) : null;
-      const cname = cv ? mine.label(cv) : cand && G[cand] ? G[cand].name : '';
-      const cact = cv ? cv.action : cand ? S.map[cand] : null;
-      if (teaching) line = `Strum your ${G[teaching.id].name.toLowerCase()} voicing and let it ring.`;
+      const csw = cand && !cv ? switchOf(cand) : null;
+      const cname = cv ? mine.label(cv) : csw ? T[cand].name : '';
+      const cact = cv ? cv.action : csw ? S.map[csw] : null;
+      if (tuning) line = 'Tuner on: gestures are paused.';
+      else if (teaching) line = `Strum your ${T[teaching.id].name.toLowerCase()} voicing and let it ring.`;
       else if (m.capturing) line = 'Strum the voicing and let it ring.';
       else if (now < jumpUntil) line = 'Play a note to jump: E = start, F = 10% … C♯ = 90%.';
       else if (cand && m.hint && HINTS[m.hint]) line = HINTS[m.hint](cv ? `your ${cname} voicing` : cname.toLowerCase());
-      else if (cand && (cv || G[cand])) line = `${cname}: ${ACTIONS[cact] ? ACTIONS[cact].label() : 'Nothing'}`;
+      else if (cand && (cv || csw)) line = `${cname}: ${ACTIONS[cact] ? ACTIONS[cact].label() : 'Nothing'}`;
       else if (statusOverride && now < statusUntil) line = statusOverride;
       else if (m.levelDb <= m.gateDb) line = 'Quiet. Ready for a gesture.';
       else line = 'Listening.';
@@ -455,7 +582,7 @@ export function initFootswitches(app) {
     for (const [id, key, show] of FIELDS) {
       const el = $('#' + id), out = $('#o-' + id);
       el.value = S[key]; out.textContent = show(S[key]);
-      el.oninput = () => { S[key] = +el.value; out.textContent = show(el.value); app.save(); applyEngine(); if (key === 'glissSpan') refreshActionLabels(); if (key === 'refA4') app.emit('refA4'); };
+      el.oninput = () => { S[key] = +el.value; out.textContent = show(el.value); app.save(); applyEngine(); if (key === 'glissSpan') refreshActionLabels(); if (key === 'refA4') { app.emit('refA4'); renderTunerRef(); } };
     }
   }
   const armed = $('#armed');
@@ -464,7 +591,7 @@ export function initFootswitches(app) {
 
   renderInst(); renderBoard(); renderTeach(); bindSettings(); renderLog();
   return {
-    audio, logItems, frame, refreshActionLabels,
-    reset() { bindSettings(); renderBoard(); renderTeach(); applyEngine(); mine.render(); applyVoicings(); armed.checked = !!S.armed; gateAuto.checked = !!S.gateAuto; gateSlider.value = S.gateDb; renderInst(); },
+    audio, logItems, frame, refreshActionLabels, setTuning, get tuning() { return tuning; },
+    reset() { checkTriggers(); bindSettings(); renderBoard(); renderTeach(); applyEngine(); mine.render(); applyVoicings(); armed.checked = !!S.armed; gateAuto.checked = !!S.gateAuto; gateSlider.value = S.gateDb; renderInst(); },
   };
 }

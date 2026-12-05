@@ -14,7 +14,7 @@ export const TOKENS = [
 ];
 
 export const THEMES = [
-  { id: 'classic', label: 'Chord Remote', note: 'Ink-blue powder coat, cream print, red LEDs',
+  { id: 'classic', label: 'Chord Feature', note: 'Ink-blue powder coat, cream print, red LEDs',
     c: { bg: '#1d2c52', deep: '#15213f', edge: '#2d4072', ink: '#ede4cc', dim: '#b3ad99', accent: '#ff4b3e', field: '#111a33', fieldInk: '#ede4cc' },
     pin: { accentOff: '#4f2330', fieldDim: '#b3ad99', wave: '#cfc6ae', lane: '#0d1530', ruler: '#15213f', textZone: '#131d39', roll: '#0c1430', keyW: '#ede4cc', keyB: '#15213f', chipText: '#15213f', ovBg: '#15213f' } },
   { id: 'dark', label: 'Dark', note: 'Charcoal, for a dim room',

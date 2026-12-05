@@ -17,8 +17,8 @@ const ANCHORS = [
   ['if (!currentMapSegment.active) {', 'if (!currentMapSegment.active) {\n\t\t\t\tthis.streamEnd = null;'],
   ['} else if (inputs?.length) {', '} else if (inputs?.length) {\n\t\t\t\tthis.streamEnd = null;'],
   ['wasmModule._setTransposeSemitones(currentMapSegment.semitones, currentMapSegment.tonalityHz/sampleRate);',
-    '// [Chord Remote] buffer playback transposes by resampling (exact), so the library stays at 0\n\t\t\twasmModule._setTransposeSemitones(inputList[0]?.length ? currentMapSegment.semitones : 0, currentMapSegment.tonalityHz/sampleRate);'],
-  ['process(inputList, outputList, parameters) {', `// [Chord Remote] input feeding helpers
+    '// [Chord Feature] buffer playback transposes by resampling (exact), so the library stays at 0\n\t\t\twasmModule._setTransposeSemitones(inputList[0]?.length ? currentMapSegment.semitones : 0, currentMapSegment.tonalityHz/sampleRate);'],
+  ['process(inputList, outputList, parameters) {', `// [Chord Feature] input feeding helpers
 		ccCopy(buffers, from, count) {
 			buffers.forEach(b => b.fill(0, 0, count));
 			let start = this.audioBuffersStart;
@@ -80,7 +80,7 @@ const ANCHORS = [
 ];
 const START = '// Fill the buffer with previous input';
 const END = 'wasmModule._process(0, outputBlockSize);';
-const STREAM = `// [Chord Remote] stream new input during continuous playback (seek only when it jumps), and
+const STREAM = `// [Chord Feature] stream new input during continuous playback (seek only when it jumps), and
 				// transpose by resampling: the stretch reads the input M times faster, at rate/M
 				let M = Math.pow(2, (currentMapSegment.semitones || 0)/12);
 				let rate = currentMapSegment.rate/M;

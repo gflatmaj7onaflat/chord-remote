@@ -1,6 +1,7 @@
 // Saving work. Every recording's markers, loops, notes and speed/pitch are kept automatically
 // (keyed by file name and size, or the YouTube id) and come back when the same recording is
-// opened again. "Save project" additionally writes a .chordremote file you can keep or move.
+// opened again. "Save project" additionally writes a .chordfeature file you can keep or move
+// (.chordremote files, from before the app was renamed, open too).
 
 const PFX = 'chordRemote.doc.';
 const INDEX = 'chordRemote.docIndex';
@@ -30,14 +31,14 @@ export function autoStore(fp, data) {
 }
 
 export function projectText(state) {
-  return JSON.stringify(Object.assign({ app: 'Chord Remote', format: 1, saved: new Date().toISOString() }, state), null, 1);
+  return JSON.stringify(Object.assign({ app: 'Chord Feature', format: 1, saved: new Date().toISOString() }, state), null, 1);
 }
 
 export function parseProject(text) {
   let o;
-  try { o = JSON.parse(text); } catch (e) { throw new Error('This file isn’t a Chord Remote project.'); }
-  if (!o || o.app !== 'Chord Remote' || !o.media) throw new Error('This file isn’t a Chord Remote project.');
-  if (o.format > 1) throw new Error('This project was saved by a newer Chord Remote. Update the app to open it.');
+  try { o = JSON.parse(text); } catch (e) { throw new Error('This file isn’t a Chord Feature project.'); }
+  if (!o || !['Chord Feature', 'Chord Remote'].includes(o.app) || !o.media) throw new Error('This file isn’t a Chord Feature project.'); // (it was called Chord Remote)
+  if (o.format > 1) throw new Error('This project was saved by a newer Chord Feature. Update the app to open it.');
   return o;
 }
 
@@ -45,7 +46,7 @@ const baseName = (name) => String(name || 'Untitled').replace(/\.[^.]+$/, '');
 
 /** Save: desktop app writes through a native dialog; browsers use the file picker or a download. */
 export async function saveProjectFile(app, text, saveAs) {
-  const suggested = baseName(app.media && app.media.name) + '.chordremote';
+  const suggested = baseName(app.media && app.media.name) + '.chordfeature';
   if (app.desktop && app.desktop.saveProject) {
     const r = await app.desktop.saveProject(text, { suggestedName: suggested, path: saveAs ? null : app.projectPath || null });
     if (r && r.path) app.projectPath = r.path;
@@ -54,7 +55,7 @@ export async function saveProjectFile(app, text, saveAs) {
   if (window.showSaveFilePicker) {
     try {
       let h = !saveAs && app.projectHandle;
-      if (!h) h = await window.showSaveFilePicker({ suggestedName: suggested, types: [{ description: 'Chord Remote project', accept: { 'application/json': ['.chordremote'] } }] });
+      if (!h) h = await window.showSaveFilePicker({ suggestedName: suggested, types: [{ description: 'Chord Feature project', accept: { 'application/json': ['.chordfeature'] } }] });
       const w = await h.createWritable();
       await w.write(text); await w.close();
       app.projectHandle = h;

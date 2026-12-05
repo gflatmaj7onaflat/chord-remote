@@ -124,8 +124,9 @@ export function initVoicings(app, h) {
     // how it sits with the built-in switches and with ordinary playing
     const iv = shapeOf(n), pcs = [...new Set(iv.map((i) => i % 12))].sort((a, b) => a - b);
     const isSet = (sets) => sets.some((st) => { for (let r = 0; r < 12; r++) { const t = st.map((x) => (x + r) % 12).sort((a, b) => a - b); if (t.join() === pcs.join()) return true; } return false; });
-    for (const [cls, def] of Object.entries(CR.COMMANDS)) if (isSet(def.sets)) out.push(`The built-in ${CR.GESTURES[cls]} switch hears any voicing of this chord; this exact voicing goes to yours instead.`);
-    for (const [cls, sets] of Object.entries(CR.DECOYS)) if (isSet(sets) && cls !== 'note') { out.push('This is an everyday chord, so it can fire when you play it in a song after a rest. Something you don’t normally play works best.'); break; }
+    const onSwitches = h.switchChords();
+    for (const t of onSwitches) if (isSet(t.sets)) out.push(`The ${t.name} switch hears any voicing of this chord; this exact voicing goes to yours instead.`);
+    for (const [cls, sets] of Object.entries(CR.DECOYS)) if (cls !== 'note' && !onSwitches.some((t) => t.id === cls) && isSet(sets)) { out.push('This is an everyday chord, so it can fire when you play it in a song after a rest. Something you don’t normally play works best.'); break; }
     return { block: null, notes: out };
   }
   function renderEditor() {

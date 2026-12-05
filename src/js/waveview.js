@@ -5,7 +5,8 @@ import { Emitter, clamp, fmt } from './util.js';
 import { C } from './theme.js'; // colours come from the colour scheme
 
 const TOP = 26, RULER = 20, TEXT = 30;
-const FONT = '"Archivo", "Arial Narrow", sans-serif';
+const FONT = '"Archivo", "Arial Narrow", sans-serif';        // ruler, measure numbers: figures
+const TEXT_FONT = '"PP Kyoto", "Archivo", sans-serif';         // section names
 
 function fitCanvas(cv) {
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
@@ -80,7 +81,15 @@ export class WaveView extends Emitter {
     this.renderTexts();
   }
   setDuration(d) { if (Math.abs(d - this.duration) > 0.01) { const fitted = this.pps <= this.minPps() * 1.001; this.duration = d; if (fitted || !this.pps) this.fit(); this.clampView(); this.dirty = true; this.renderTexts(); } }
-  fit() { this.t0 = 0; this.pps = this.duration ? this.W / this.duration : 50; this.dirty = true; this.renderTexts(); }
+  // A recording opened while the Track screen is hidden has no width to fit to; zooming to 0 pixels per
+  // second would make the time ruler count to infinity (the page froze when you then opened the Track
+  // screen), so the fit waits until there's a width.
+  fit() {
+    this.t0 = 0;
+    this.fitLater = !!this.duration && !this.W;
+    this.pps = this.duration && this.W ? this.W / this.duration : 50;
+    this.dirty = true; this.renderTexts();
+  }
   zoom(f, at) {
     if (!this.duration) return;
     if (at == null) at = this.app.player.has() && this.isVisible(this.app.player.time()) ? this.app.player.time() : this.t0 + this.visible / 2;
@@ -103,6 +112,8 @@ export class WaveView extends Emitter {
 
   // -------------------------------------------------------------- drawing
   frame(now, playhead, playing) {
+    if (!this.W) return; // hidden
+    if (this.fitLater) this.fit();
     if (this.duration && playing && this.app.S.followPlay && now > this.followHold && !this.drag) {
       const v = this.visible;
       if (playhead > this.t0 + v * 0.92 || playhead < this.t0) { this.t0 = playhead - v * 0.04; this.clampView(); this.dirty = true; this.renderTexts(); }
@@ -172,7 +183,7 @@ export class WaveView extends Emitter {
     cx.fillStyle = C.zone; cx.fillRect(0, 0, W, TOP);
     cx.fillStyle = C.ruler; cx.fillRect(0, H - TEXT - RULER, W, RULER);
     cx.fillStyle = C.textZone; cx.fillRect(0, H - TEXT, W, TEXT);
-    if (!this.duration) return;
+    if (!this.duration || !(this.pps > 0) || !Number.isFinite(this.visible)) return;
     const lanes = this.lanes();
     const app = this.app, doc = app.doc, d = this.duration;
     const laneTop = TOP, laneBot = H - RULER - TEXT;
@@ -234,7 +245,7 @@ export class WaveView extends Emitter {
       const x = Math.round(this.x(m.t));
       const ms = measures.find((q) => q.id === m.id);
       const label = (m.label || 'Section') + (ms ? '  ' + ms.n : '');
-      cx.font = `700 12px ${FONT}`;
+      cx.font = `12px ${TEXT_FONT}`;
       const w = cx.measureText(label).width + 12;
       cx.fillStyle = C.sec; cx.fillRect(x - 1, 3, w, TOP - 6);
       cx.fillStyle = C.chipText; cx.fillText(label, x + 5, TOP / 2 + 1);

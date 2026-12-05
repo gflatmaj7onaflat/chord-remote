@@ -293,7 +293,7 @@ export function initStems(app) {
     const go = $('#stemsGo');
     go.disabled = !can || !!j;
     const note = $('#stemsIdleNote');
-    note.classList.toggle('warn', !can || !!(j && !mine));
+    note.classList.toggle('warn', !can || !!(j && !mine) || !!(st.error && st.error.name === (app.media && app.media.name)));
     note.textContent = j && !mine ? `Already separating ${j.name}. One recording at a time.`
       : !can ? (P.kind === 'yt' ? 'YouTube doesn’t share its audio, so it can’t be separated. Open the recording as a file.' : P.has() ? 'This file plays in simple mode, which can’t be separated. Converted to MP3, WAV or MP4 it can.' : 'Open a recording as a file to separate it.')
       : st.error && st.error.name === (app.media && app.media.name) ? `The last try failed: ${st.error.msg}`

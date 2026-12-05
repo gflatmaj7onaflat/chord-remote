@@ -34,16 +34,16 @@ jobs:
       # one artifact per package, so a run's downloads stay small (the pacman package is its own)
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
-        with: { name: chord-remote-linux-pacman, path: dist/*.pacman, if-no-files-found: error }
+        with: { name: chord-feature-linux-pacman, path: dist/*.pacman, if-no-files-found: error }
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
-        with: { name: chord-remote-linux-AppImage, path: dist/*.AppImage, if-no-files-found: error }
+        with: { name: chord-feature-linux-AppImage, path: dist/*.AppImage, if-no-files-found: error }
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
-        with: { name: chord-remote-windows, path: dist/*.exe, if-no-files-found: error }
+        with: { name: chord-feature-windows, path: dist/*.exe, if-no-files-found: error }
       - if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7
-        with: { name: chord-remote-macos, path: dist/*.dmg, if-no-files-found: error }
+        with: { name: chord-feature-macos, path: dist/*.dmg, if-no-files-found: error }
 
   release:
     # publish whatever built: a stuck or failed macOS runner shouldn't hold back Linux and Windows
@@ -67,5 +67,5 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Chord Remote $TAG" --generate-notes
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Chord Feature $TAG" --generate-notes
           fi

@@ -1,4 +1,4 @@
 htdemucs.onnx is the Hybrid Transformer Demucs network (Demucs v4) from
 https://github.com/facebookresearch/demucs (MIT License, Copyright (c) Meta Platforms, Inc. and affiliates),
-exported by tools/demucs/export.py without any weights. Chord Remote downloads the htdemucs_ft weights
+exported by tools/demucs/export.py without any weights. Chord Feature downloads the htdemucs_ft weights
 from https://huggingface.co/adefossez/HTDemucs-ft when you first separate stems.

@@ -1,9 +1,9 @@
-// Chord Remote service worker.
+// Chord Feature service worker.
 // Lets the installed app start when the local server isn't running: files come from the network when
 // they can (so a running server delivers updates) and from this cache when they can't.
 const CACHE = 'chord-remote-__VERSION__';
 const FILES = ['./', './index.html', './app.css', './app.js', './vendor/SignalsmithStretch.js', './manifest.webmanifest',
-  './icon-192.png', './icon-512.png', './icon-maskable-512.png', './fonts/archivo-latin-wdth-normal.woff2'];
+  './icon-192.png', './icon-512.png', './icon-maskable-512.png', './fonts/archivo-latin-wdth-normal.woff2', './fonts/PPKyoto-Medium.otf'];
 const SCOPE = new URL('./', self.location).pathname;
 
 self.addEventListener('install', (e) => {

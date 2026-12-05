@@ -221,6 +221,7 @@ export function initFx(app) {
     $('#fxSpeedNote').textContent = yt ? 'YouTube plays at its own steps between 25% and 200%; other speeds round to the nearest one.'
       : P.kind === 'media' ? 'This file plays in simple mode: speed down to 6%, no pitch shift.'
       : 'Slowing down keeps the pitch. Any speed from 5% to 200%.';
+    $('#fxSpeedNote').classList.toggle('warn', yt || P.kind === 'media'); // a limit stays in view when descriptions are folded
     // tuning
     const can = P.has() ? P.canPitch() : true;
     $('#fxPitchBig').textContent = pitchLabel(P.semis, P.cents) === '0' ? '0 st' : pitchLabel(P.semis, P.cents).replace(/^([+−]?\d+)/, '$1 st');

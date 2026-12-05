@@ -1,6 +1,6 @@
 {
-  "name": "Chord Remote",
-  "short_name": "Chord Remote",
+  "name": "Chord Feature",
+  "short_name": "Chord Feature",
   "description": "Control a practice video with chords and slides played on your instrument",
   "id": "/app/",
   "start_url": "./",

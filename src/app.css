@@ -1,10 +1,18 @@
-/* Archivo (SIL Open Font License, fonts/OFL.txt), bundled so the app looks the same offline */
+/* The typeface is PP Kyoto Medium (Pangram Pangram, under their licence: not open source, so check its
+   terms before handing the app to anyone). It has one weight, so it is declared for every weight: headings
+   get their rank from size, never from faked bold. Archivo (SIL Open Font License, fonts/OFL.txt) stays for
+   figures that tick, since its digits are all one width, and for any character Kyoto lacks. Both are
+   bundled so the app looks the same offline. */
+@font-face {
+  font-family: "PP Kyoto"; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url("fonts/PPKyoto-Medium.otf") format("opentype");
+}
 @font-face {
   font-family: "Archivo"; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
   src: url("fonts/archivo-latin-wdth-normal.woff2") format("woff2-variations"), url("fonts/archivo-latin-wdth-normal.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
-/* Chord Remote, dressed as a pedal enclosure: ink-blue powder coat, cream silkscreen, red LEDs.
+/* Chord Feature, dressed as a pedal enclosure: ink-blue powder coat, cream silkscreen, red LEDs.
    On the Track screen the waveform is the one big element; the red is kept for the playhead,
    loops and section markers. Colour schemes (js/theme.js) replace these variables at start-up. */
 :root {
@@ -23,12 +31,14 @@
   --r: 6px;
   --cap-rim: color-mix(in srgb, var(--coat-deep) 55%, black);
   color-scheme: dark;
-  font-family: "Archivo", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-family: "PP Kyoto", "Archivo", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  font-synthesis: none;
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body { margin: 0; height: 100%; background: var(--coat); color: var(--ink); }
 body { font-size: 16px; line-height: 1.45; display: flex; flex-direction: column; overflow: hidden; }
-.num { font-variant-numeric: tabular-nums; }
+.num { font-family: "Archivo", "Arial Narrow", system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.statusbar i { font-family: "PP Kyoto", "Archivo", system-ui, sans-serif; }
 [hidden] { display: none !important; }
 
 button, .btn {
@@ -281,6 +291,13 @@ input[type=range] { accent-color: var(--led); }
   background-position: right 7px center, right 2px center; background-size: 5px 5px; background-repeat: no-repeat;
 }
 .sw select option { background: var(--coat-deep); color: var(--ink); }
+.sw select optgroup { background: var(--coat-deep); color: var(--ink-dim); }
+/* the trigger reads as the switch's name; the caret says it can change */
+.sw select.trig { border-bottom-color: transparent; min-height: 28px; padding: 2px 16px 2px 4px; line-height: 1.2; }
+.sw select.trig:hover, .sw select.trig:focus-visible { border-bottom-color: var(--ink-dim); }
+.board-foot { max-width: 1400px; display: flex; justify-content: flex-end; min-height: 0; }
+.board-foot .linkish { margin-top: 6px; font-size: 14px; color: var(--ink-dim); }
+.board-foot .linkish:hover { color: var(--ink); }
 .cap {
   width: 42px; height: 42px; border-radius: 50%; margin-top: 4px; padding: 0; min-height: 0;
   background: radial-gradient(circle at 35% 30%, #f6f2e9, #b9b4a8 52%, #706c66 100%);
@@ -322,6 +339,22 @@ label.lab select { width: 100%; }
 .pc i { display: block; width: 100%; height: 24px; border-radius: 2px; background: var(--coat); position: relative; overflow: hidden; }
 .pc i::after { content: ""; position: absolute; inset: 0; background: var(--ink); opacity: var(--a, 0); }
 .pc.cmd i::after { background: var(--led); }
+/* tuner: a row of LEDs like a pedal tuner's, 5 cents apart, the middle one taller */
+.panel-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.panel-top h3 { margin: 0; }
+#tuneBtn[aria-pressed=true] { color: var(--led); border-color: var(--led); }
+.tn-read { display: flex; align-items: baseline; gap: 2px; min-height: 64px; }
+.tn-note { font-weight: 800; font-stretch: 75%; font-size: 64px; line-height: 1; }
+.tn-oct { font-size: 22px; color: var(--ink-dim); }
+.tn-read.idle .tn-note { color: var(--coat-edge); }
+.tn-read.intune .tn-note { color: var(--led); text-shadow: 0 0 22px color-mix(in srgb, var(--led) 35%, transparent); }
+.tn-strip { display: grid; grid-template-columns: repeat(21, minmax(0, 1fr)); gap: 3px; align-items: center; height: 28px; }
+.tn-strip i { height: 14px; border-radius: 2px; background: var(--led-off); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .6); transition: background .06s; }
+.tn-strip i.mid { height: 28px; }
+.tn-strip i.on { background: var(--led); box-shadow: 0 0 6px var(--led); }
+.tn-strip.intune i.mid { background: var(--ink); box-shadow: 0 0 10px color-mix(in srgb, var(--ink) 60%, transparent); }
+.tn-scale { display: flex; justify-content: space-between; font-size: 13px; color: var(--ink-dim); margin-top: -4px; }
+@media (prefers-reduced-motion: reduce) { .tn-strip i { transition: none; } }
 .hold { height: 4px; background: var(--coat); border-radius: 2px; overflow: hidden; }
 .hold b { display: block; height: 100%; width: 0; background: var(--led); }
 .status { margin: 0; font-size: 15px; min-height: 44px; }
@@ -433,3 +466,16 @@ label.lab select { width: 100%; }
 .pkeys .bk:hover { filter: brightness(1.35); }
 .pkeys button:focus-visible { outline: 2px solid var(--led); outline-offset: -3px; }
 
+
+/* fold-away descriptions (js/disclose.js): a small triangle beside the heading */
+.disc, .panel .disc { min-height: 0; width: 22px; height: 22px; padding: 0; margin: 0 0 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--ink-dim); vertical-align: middle; display: inline-flex; }
+.disc svg { width: 10px; height: 10px; fill: currentColor; transition: transform .15s; }
+.disc[aria-expanded=true] svg { transform: rotate(90deg); }
+.disc:hover, .panel .disc:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); border: 0; }
+h1 .disc, h2 .disc { width: 26px; height: 26px; }
+h1 .disc svg, h2 .disc svg { width: 12px; height: 12px; }
+.fx-disc { margin-left: auto; display: inline-flex; align-items: center; }
+.fx-disc + .fx-close { margin-left: 4px; }
+[data-desc][data-folded]:not(.warn) { display: none !important; }
+#tuneResult:empty { display: none; }
+@media (prefers-reduced-motion: reduce) { .disc svg { transition: none; } }
