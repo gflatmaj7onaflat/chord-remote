@@ -37,9 +37,10 @@ export function initSpectrum(app) {
     return { t0: t, t1: t + 0.5, label: 'half a second at the playhead' };
   }
 
+  const source = () => (app.analysisNow ? app.analysisNow() : app.analysis);
   function analyse(now) {
     if (pane.hidden) return;
-    const a = app.analysis;
+    const a = source();
     if (!a || P.kind !== 'audio') {
       if (result !== null) { result = null; draw(); }
       $('#specChord').textContent = '–';
@@ -49,7 +50,7 @@ export function initSpectrum(app) {
       return;
     }
     const r = region();
-    const key = `${r.t0.toFixed(3)}|${r.t1.toFixed(3)}|${P.semis}|${P.cents}|${S.transpose}`;
+    const key = `${r.t0.toFixed(3)}|${r.t1.toFixed(3)}|${P.semis}|${P.cents}|${S.transpose}|${a === app.analysis ? 'mix' : app.stems.mix.listen}`;
     if (key === last.key || (r.live && now - last.at < 110)) return;
     last = { key, at: now };
     const sp = spectrum(a.data, a.sr, r.t0, r.t1);
@@ -62,7 +63,8 @@ export function initSpectrum(app) {
     $('#specChord').textContent = c.length ? c[0].name : '–';
     $('#specAlt').textContent = c.length > 1 && !c[0].single ? 'or ' + c.slice(1, 4).map((x) => x.name).join(', ') : '';
     $('#specNotes').textContent = result.notes.map((n) => spelled(shown(n.midi))).join('  ');
-    $('#specSrc').textContent = 'From ' + result.label + (tr() ? ', named for ' + TRANSPOSE.find((x) => x.id === S.transpose).label.split(' (')[0] : '');
+    const stem = a !== app.analysis ? app.stems.mix.listen : '';
+    $('#specSrc').textContent = 'From ' + (stem ? `the ${stem} stem, ` : '') + result.label + (tr() ? ', named for ' + TRANSPOSE.find((x) => x.id === S.transpose).label.split(' (')[0] : '');
     draw();
   }
 
@@ -166,11 +168,11 @@ export function initSpectrum(app) {
   // --------------------------------------------------------- piano roll
   let job = null;
   function startRoll() {
-    const a = app.analysis;
+    const a = source();
     if (!a || app.roll || job) return;
     const id = Math.random();
     const w = new Worker(URL.createObjectURL(new Blob([__NOTES_WORKER__], { type: 'text/javascript' })));
-    job = { w, id, progress: 0, media: app.media };
+    job = { w, id, progress: 0, media: app.media, a };
     const copy = a.data.slice();
     w.onmessage = (e) => {
       const d = e.data;
@@ -181,7 +183,7 @@ export function initSpectrum(app) {
         for (const f of d.frames) for (const [m] of f) { if (m < lo) lo = m; if (m > hi) hi = m; }
         if (lo > hi) { lo = 40; hi = 64; }
         if (hi - lo < 14) { const c = Math.round((lo + hi) / 2); lo = c - 7; hi = c + 7; }
-        if (job.media === app.media) app.roll = { frames: d.frames, hop: d.hop, offset: d.offset, lo: lo - 1, hi: hi + 1, ref: ref() };
+        if (job.media === app.media && job.a === source()) app.roll = { frames: d.frames, hop: d.hop, offset: d.offset, lo: lo - 1, hi: hi + 1, ref: ref() };
         w.terminate(); job = null; app.view.dirty = true;
       }
     };
@@ -203,11 +205,14 @@ export function initSpectrum(app) {
     if (S.showRoll && P.kind === 'audio') setTimeout(startRoll, 50);
   });
   for (const id of ['#tSpec', '#tRoll']) $(id).dataset.title = $(id).title;
+  // the notes come from another stem (or the whole mix again): look again, and redo the piano roll
+  const again = () => { last.key = ''; stopRoll(); app.roll = null; app.view.dirty = true; if (S.showRoll && P.kind === 'audio') setTimeout(startRoll, 50); };
+  app.on('analysisSource', again);
   setRoll(!!S.showRoll);
 
   // ----------------------------------------------------- tuning detection
   $('#findTuning').addEventListener('click', () => {
-    const a = app.analysis, out = $('#tuneResult');
+    const a = source(), out = $('#tuneResult');
     if (!a || P.kind !== 'audio') { out.textContent = 'Open the recording as a file to measure its tuning.'; return; }
     const sel = app.view.sel;
     const t0 = sel ? sel.a : 0, t1 = sel ? sel.b : a.data.length / a.sr;

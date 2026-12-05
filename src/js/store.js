@@ -12,7 +12,7 @@ export const DEFAULTS = {
   // playback
   step: 5, speeds: '100 75 50 35 20', clickPlays: true, followPlay: true, beatsPerBar: 4, volume: 1,
   // layout
-  tab: 'track', fxPage: 'speed', fxPos: null, videoH: 0.42, showSpectrum: true, showRoll: false, transpose: 'C', recordDevice: '', outputDevice: '', theme: 'classic', customTheme: null, voicings: [],
+  tab: 'track', fxPage: 'speed', fxPos: null, videoH: 0.42, showSpectrum: true, showRoll: false, transpose: 'C', recordDevice: '', outputDevice: '', theme: 'classic', customTheme: null, voicings: [], stemDevice: 'auto',
   keymap: {},
   lastUrl: '',
   version: 3,

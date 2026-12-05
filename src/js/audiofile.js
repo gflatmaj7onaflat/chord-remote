@@ -18,22 +18,43 @@ export function encodeWav(channels, sr) {
   return buf;
 }
 
-/** Render [a, b] of `file` at `rate` and `semitones` through the effects in `fx`. */
-export async function renderAudio(file, { a, b, rate, semitones, fx }, onProgress) {
+/** The file's audio at 44.1 kHz as [L, R] (R is L for mono files). */
+export async function decode44(file) {
   const sr = 44100;
   const dec = await new OfflineAudioContext(2, sr, sr).decodeAudioData(await file.arrayBuffer());
+  const L = dec.getChannelData(0);
+  return [L, dec.numberOfChannels > 1 ? dec.getChannelData(1) : L];
+}
+
+/**
+ * Render [a, b] of `file` at `rate` and `semitones` through the effects in `fx`. `input`, when given,
+ * supplies the audio instead of the file: an async function returning [L, R] at 44.1 kHz.
+ */
+export async function renderAudio(file, { a, b, rate, semitones, fx, input }, onProgress) {
+  const sr = 44100;
+  const full = input ? await input() : await decode44(file);
   const pad = 0.3;
-  const s0 = Math.max(0, Math.floor((a - pad) * sr)), s1 = Math.min(dec.length, Math.ceil((b + pad) * sr));
-  const L = dec.getChannelData(0).slice(s0, s1);
-  const R = (dec.numberOfChannels > 1 ? dec.getChannelData(1) : dec.getChannelData(0)).slice(s0, s1);
+  const s0 = Math.max(0, Math.floor((a - pad) * sr)), s1 = Math.min(full[0].length, Math.ceil((b + pad) * sr));
+  const L = full[0].slice(s0, s1);
+  const R = full[1].slice(s0, s1);
   const dur = (b - a) / rate;
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(dur * sr)), sr);
-  const node = await window.SignalsmithStretch(ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
   const out = ctx.createGain();
   out.connect(ctx.destination);
-  buildEffects(ctx, node, out).set(fx, true);
-  await node.addBuffers([L, R], [L.buffer, R.buffer]);
-  await node.schedule({ active: true, output: 0, input: a - s0 / sr, rate, semitones });
+  if (Math.abs(rate - 1) < 1e-6 && Math.abs(semitones) < 1e-6) {
+    // nothing to stretch or shift: the samples as they are (exact, and aligned with the original)
+    const buf = ctx.createBuffer(2, L.length, sr);
+    buf.copyToChannel(L, 0); buf.copyToChannel(R, 1);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    buildEffects(ctx, src, out).set(fx, true);
+    src.start(0, a - s0 / sr);
+  } else {
+    const node = await window.SignalsmithStretch(ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    buildEffects(ctx, node, out).set(fx, true);
+    await node.addBuffers([L, R], [L.buffer, R.buffer]);
+    await node.schedule({ active: true, output: 0, input: a - s0 / sr, rate, semitones });
+  }
   const step = Math.max(1, Math.round(dur / 40));
   for (let t = step; t < dur; t += step) ctx.suspend(t).then(() => { if (onProgress) onProgress(t / dur); ctx.resume(); });
   const res = await ctx.startRendering();

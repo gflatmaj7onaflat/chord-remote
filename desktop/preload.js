@@ -10,4 +10,5 @@ contextBridge.exposeInMainWorld('chordRemoteDesktop', {
   saveProject: (text, opts) => ipcRenderer.invoke('project:save', String(text), opts || {}),
   readProjectMedia: (projectPath) => ipcRenderer.invoke('project:media', String(projectPath)),
   saveAudio: (bytes, opts) => ipcRenderer.invoke('audio:save', bytes, opts || {}),
+  saveAudioFiles: (files) => ipcRenderer.invoke('audio:saveMany', files),
 });

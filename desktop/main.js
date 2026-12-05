@@ -15,6 +15,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm', '.onnx': 'application/octet-stream',
 };
 const MEDIA_TYPES = {
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg',
@@ -26,6 +27,12 @@ app.setName('Chord Remote');
 app.userAgentFallback = app.userAgentFallback.replace(/\s(Electron|ChordRemote|Chord ?Remote|chord-remote)\/\S+/gi, '');
 // gestures start playback without a click on the page
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// stem separation: threads for the processor version (a web page gets them only when cross-origin
+// isolated, which would block the YouTube player), and WebGPU on graphics cards Chrome hasn't enabled
+// it for by default on Linux. The app checks a card's first results against the processor's before
+// trusting it, and never uses a software renderer.
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
+app.commandLine.appendSwitch('enable-unsafe-webgpu');
 
 let win = null;
 let appOrigin = null;
@@ -134,6 +141,23 @@ ipcMain.handle('audio:save', async (e, bytes, opts) => {
   }
   await fs.promises.writeFile(target, bytes);
   return { path: target };
+});
+
+// stems exported one file each: the user picks a folder once
+ipcMain.handle('audio:saveMany', async (e, files) => {
+  if (!fromApp(e) || !Array.isArray(files) || !files.length || files.length > 16) return null;
+  if (!files.every((f) => f && typeof f.name === 'string' && f.bytes instanceof Uint8Array && f.bytes.length <= 2e9)) return null;
+  const r = await dialog.showOpenDialog(win, { title: 'Export stems into a folder', defaultPath: app.getPath('music'), properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const dir = r.filePaths[0], written = [];
+  for (const f of files) {
+    const name = path.basename(String(f.name)).replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150) || 'stem.wav';
+    let target = path.join(dir, /\.wav$/i.test(name) ? name : name + '.wav');
+    for (let i = 2; fs.existsSync(target); i++) target = path.join(dir, name.replace(/(\.wav)?$/i, ` (${i}).wav`));
+    await fs.promises.writeFile(target, f.bytes);
+    written.push(target);
+  }
+  return { dir, files: written };
 });
 
 function createWindow() {

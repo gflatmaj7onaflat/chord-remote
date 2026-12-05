@@ -76,17 +76,72 @@ export class Player extends Emitter {
 }
 
 // ------------------------------------------------------------------- audio
-/** The output graph is made once: stretch node -> stereo mix -> EQ -> volume -> speakers. */
+/**
+ * The output graph is made once: stretch node -> bus -> stereo mix -> EQ -> volume -> speakers.
+ * Separated stems get a second stretch node (8 channels: four stereo stems) that is driven exactly
+ * like the first and feeds the same bus through a gain per stem; the recording itself plays while
+ * every stem is at full level, and the stems take over as soon as one is changed.
+ */
 export async function createOutput() {
   const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   if (typeof window.SignalsmithStretch !== 'function') throw new Error('stretch library missing');
   const node = await window.SignalsmithStretch(ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
-  const gain = ctx.createGain();
-  const effects = buildEffects(ctx, node, gain);
+  const gain = ctx.createGain(), bus = ctx.createGain(), orig = ctx.createGain();
+  node.connect(orig); orig.connect(bus);
+  const effects = buildEffects(ctx, bus, gain);
   gain.connect(ctx.destination);
-  const out = { ctx, node, gain, effects, onTime: null };
+  const out = { ctx, node, gain, bus, orig, effects, stems: null, onTime: null };
   node.setUpdateInterval(0.03, (t) => { if (out.onTime) out.onTime(t); });
   return out;
+}
+
+export const STEM_ORDER = ['drums', 'bass', 'other', 'vocals']; // the network's order, and the stem node's channels
+
+/** Load stems ({ name: [L, R] } at the context's rate) into the stem node, making it if needed. */
+export function loadStems(out, stems) { return queue(out, () => loadNow(out, stems)); }
+export function unloadStems(out) { return queue(out, () => unloadNow(out)); }
+// loading and unloading take a few messages to the audio thread each: one at a time, in order
+const queue = (out, op) => (out.stemsQueue = (out.stemsQueue || Promise.resolve()).then(op, op));
+
+async function loadNow(out, stems) {
+  const ctx = out.ctx;
+  if (!out.stems) {
+    const node = await window.SignalsmithStretch(ctx, { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [8] });
+    const split = ctx.createChannelSplitter(8), merge = ctx.createChannelMerger(2), gains = [];
+    node.connect(split);
+    for (let c = 0; c < 8; c++) {
+      const g = ctx.createGain(); g.gain.value = 0;
+      split.connect(g, c); g.connect(merge, 0, c % 2);
+      gains.push(g);
+    }
+    merge.connect(out.bus);
+    out.stems = { node, gains, loaded: false };
+  }
+  const st = out.stems;
+  st.loaded = false;
+  st.node.schedule({ active: false });
+  await st.node.dropBuffers();
+  const chans = [];
+  for (const name of STEM_ORDER) chans.push(stems[name][0], stems[name][1]);
+  await st.node.addBuffers(chans, chans.map((c) => c.buffer));
+  st.loaded = true;
+}
+
+async function unloadNow(out) {
+  const st = out.stems;
+  if (!st) return;
+  st.loaded = false;
+  st.node.schedule({ active: false });
+  setStemGains(out, null, true);
+  await st.node.dropBuffers();
+}
+
+/** gains: { drums, bass, other, vocals } (0 = silent), or null for the recording itself. */
+export function setStemGains(out, gains, instant) {
+  const now = out.ctx.currentTime, to = (param, v) => (instant ? (param.value = v) : param.setTargetAtTime(v, now, 0.012));
+  const use = !!(gains && out.stems && out.stems.loaded);
+  to(out.orig.gain, use ? 0 : 1);
+  if (out.stems) STEM_ORDER.forEach((name, i) => { const v = use ? gains[name] || 0 : 0; to(out.stems.gains[2 * i].gain, v); to(out.stems.gains[2 * i + 1].gain, v); });
 }
 
 export class AudioBackend {
@@ -115,6 +170,24 @@ export class AudioBackend {
   ready() { return true; }
   playing() { return this.on; }
   duration() { return this.dur; }
+  /** The same instruction to the recording's stretch node and, when stems are loaded, theirs. */
+  sched(p) {
+    this.out.node.schedule(p);
+    const st = this.out.stems;
+    if (st && st.loaded) st.node.schedule(p);
+  }
+  /** Stems were just loaded: start them where the recording is, by moving both to the same place. */
+  syncStems() {
+    const st = this.out.stems;
+    if (!st || !st.loaded) return;
+    const L = this.loop;
+    if (this.on) {
+      const t = this.time();
+      this.pos = t;
+      this.sched({ active: true, input: t, rate: this.rate, semitones: this.pitch, loopStart: L ? L.a : 0, loopEnd: L ? L.b : 0 });
+      this._anchor(t, true);
+    } else st.node.schedule({ active: false, rate: this.rate, semitones: this.pitch, loopStart: L ? L.a : 0, loopEnd: L ? L.b : 0 });
+  }
   latency() { const c = this.out.ctx; return (c.outputLatency || c.baseLatency || 0); }
   time() {
     if (!this.on) return this.pos;
@@ -131,7 +204,7 @@ export class AudioBackend {
     const ctx = this.out.ctx;
     if (ctx.state !== 'running') ctx.resume().catch(() => {});
     const L = this.loop;
-    this.out.node.schedule({ active: true, input: this.pos, rate: this.rate, semitones: this.pitch, loopStart: L ? L.a : 0, loopEnd: L ? L.b : 0 });
+    this.sched({ active: true, input: this.pos, rate: this.rate, semitones: this.pitch, loopStart: L ? L.a : 0, loopEnd: L ? L.b : 0 });
     this._anchor(this.pos, true);
     this.on = true;
   }
@@ -139,23 +212,23 @@ export class AudioBackend {
     if (!this.on) return;
     this.pos = this.time();
     this.on = false;
-    this.out.node.schedule({ active: false });
+    this.sched({ active: false });
   }
   seek(t) {
     this.pos = t;
-    if (this.on) { this.out.node.schedule({ input: t }); this._anchor(t, true); }
+    if (this.on) { this.sched({ input: t }); this._anchor(t, true); }
     if (this.video) { try { this.video.currentTime = t; this.lastVSeek = performance.now(); } catch (e) { /* not seekable yet */ } }
   }
   setRate(r) {
     if (this.on) this._anchor(this.time(), false);
     this.rate = r;
-    this.out.node.schedule({ rate: r });
+    this.sched({ rate: r });
   }
-  setPitch(semitones) { this.pitch = semitones; this.out.node.schedule({ semitones }); }
+  setPitch(semitones) { this.pitch = semitones; this.sched({ semitones }); }
   setVolume(v) { this.out.gain.gain.setTargetAtTime(v, this.out.ctx.currentTime, 0.02); }
   setLoop(L) {
     this.loop = L;
-    this.out.node.schedule({ loopStart: L ? L.a : 0, loopEnd: L ? L.b : 0 });
+    this.sched({ loopStart: L ? L.a : 0, loopEnd: L ? L.b : 0 });
   }
   tick(now) {
     if (this.on && !this.loop && this.time() >= this.dur - 0.003) { this.pause(); this.pos = this.dur; }
@@ -180,7 +253,7 @@ export class AudioBackend {
   destroy() {
     this.on = false;
     this.out.onTime = null;
-    this.out.node.schedule({ active: false });
+    this.sched({ active: false });
     if (this.video) this.video.pause();
   }
 }

@@ -99,6 +99,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <div class="spec-alt" id="specAlt"></div>
       <div class="spec-notes num" id="specNotes"></div>
       <div class="spec-src" id="specSrc"></div>
+      <label class="spec-from" id="specFromWrap" hidden>Notes from <select id="specFrom"></select></label>
     </div>
     <div class="spec-plot"><canvas id="specCanvas"></canvas></div>
   </section>
@@ -109,6 +110,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <span><i>Measure</i> <b id="sBar">–</b></span>
     <span><i>Section</i> <b id="sSec">–</b></span>
     <span title="The tempo the current measure's length and beats imply"><i>Tempo</i> <b id="sBpm">–</b></span>
+    <button type="button" class="sb-stems num" id="sStems" hidden title="Stem separation: open the Stems page"></button>
     <span class="sb-right" id="sMedia"></span>
   </footer>
 
@@ -119,6 +121,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <button type="button" role="tab" data-page="tuning">Tuning</button>
         <button type="button" role="tab" data-page="eq">EQ</button>
         <button type="button" role="tab" data-page="mix">Mix</button>
+        <button type="button" role="tab" data-page="stems">Stems</button>
         <button type="button" role="tab" data-page="misc">Loops</button>
       </div>
       <button type="button" class="fx-close" id="fxClose" aria-label="Close effects">Close</button>
@@ -173,6 +176,24 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <input type="range" id="mixPan" min="-100" max="100" step="1"></label>
       <label class="check" id="keepLowField"><input type="checkbox" id="keepLow"> Keep the bass and kick drum (below 160 Hz)</label>
       <p class="fx-note" id="mixNote"></p>
+    </div>
+    <div class="fx-page" data-page="stems" hidden>
+      <div id="stemsIdle">
+        <p class="fx-note lead">Split the recording into vocals, drums, bass and everything else, then turn each one up, down or off. The stems follow the speed, pitch, loops and EQ like the recording does.</p>
+        <div class="fx-row"><button type="button" class="primary" id="stemsGo">Separate stems</button></div>
+        <p class="fx-note" id="stemsIdleNote"></p>
+      </div>
+      <div id="stemsRun" hidden>
+        <div class="progress" aria-hidden="true"><b id="stemsBar"></b></div>
+        <p class="fx-note" id="stemsStatus" aria-live="polite"></p>
+        <div class="fx-row"><button type="button" id="stemsCancel">Cancel</button></div>
+      </div>
+      <div id="stemsMixer" hidden>
+        <div class="stem-rows" id="stemRows"></div>
+        <div class="fx-row"><button type="button" id="stemsReset">Full mix</button><button type="button" id="stemsRemove" title="Delete the stems kept for this recording">Remove stems</button></div>
+        <p class="fx-note" id="stemsNote"></p>
+      </div>
+      <p class="fx-note credit">Separation by Demucs v4 (htdemucs_ft, Meta AI), running on this computer.</p>
     </div>
     <div class="fx-page" data-page="misc" hidden>
       <h4>Stored loops</h4>
@@ -310,6 +331,11 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
   <label class="field"><span>Beats per measure for new measures <output id="o-bpb"></output></span><input type="range" id="bpb" min="1" max="12" step="1"></label>
   <label class="field"><span>Play through</span><select id="outDev"><option value="">System default</option></select>
     <small id="outDevNote">Which speakers or headphones the recording plays on. YouTube always uses the system default.</small></label>
+  <h3>Stems</h3>
+  <label class="field"><span>Separate on</span><select id="stemDevice"><option value="auto">The graphics card when there is one</option><option value="cpu">The processor only</option></select>
+    <small>If separating on the graphics card gives odd results or crashes, use the processor: slower, but it always works.</small></label>
+  <p class="dim" id="stemUsage"></p>
+  <div class="fx-row"><button type="button" id="stemsClear">Delete kept stems</button><button type="button" id="modelClear">Delete the downloaded model</button></div>
   <h3>Keyboard shortcuts</h3>
   <small>Click a key to change it, then press the new key. Escape cancels.</small>
   <div class="keys" id="keys"></div>

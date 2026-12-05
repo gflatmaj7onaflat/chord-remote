@@ -1,6 +1,6 @@
 # Chord Remote
 
-A practice and transcription player in the spirit of Transcribe!: slow a recording down without changing its pitch, shift it into another key or tuning, mark its sections, measures and beats on the waveform, loop the hard bits, pull a part out with the EQ or the karaoke mix, and see which notes and chords are sounding. It adds one thing of its own: hands-free control from your instrument. An augmented triad pauses, a sus chord like F/G plays, a slide down jumps back, a slide up jumps forward, so the footswitches are things you play.
+A practice and transcription player in the spirit of Transcribe!: slow a recording down without changing its pitch, shift it into another key or tuning, mark its sections, measures and beats on the waveform, loop the hard bits, split it into vocals, drums, bass and the rest (or pull a part out with the EQ or the karaoke mix), and see which notes and chords are sounding. It adds one thing of its own: hands-free control from your instrument. An augmented triad pauses, a sus chord like F/G plays, a slide down jumps back, a slide up jumps forward, so the footswitches are things you play.
 
 ## Install
 
@@ -37,7 +37,9 @@ Open an audio or video file (**Open…**, or drop it anywhere on the window), or
 
 **EQ and mix.** Fx → EQ is a 31-band graphic EQ (+12 to −30 dB) with presets such as **Bass alone**. Fx → Mix plays one channel on both speakers, a blend of the two, or **Karaoke**, which cancels what's panned to the centre (usually the lead vocal); Shift+L, Shift+C and Shift+R pick left, centre and right, Shift+S goes back to stereo, Shift+K toggles karaoke.
 
-**Export and record.** **Export** saves the selection or the whole track as a WAV, with the speed, pitch, mix and EQ you're hearing. **Record** takes a new track from any input (the desktop app keeps takes in Music/Chord Remote recordings).
+**Stems.** Fx → Stems → **Separate stems** splits a file into vocals, drums, bass and other (guitars, keys and the rest) with Demucs v4, in its fine-tuned four-network version (htdemucs_ft), on your own computer. The first time downloads the model (336 MB) from the Demucs author's Hugging Face page; after that it stays on the computer. On the processor it's slow: a 4-minute song took 30 minutes on the two-core test machine, and more cores cut that down; a graphics card is much faster. The status bar shows the progress and the time left, and you can keep working. Each stem then has a volume, **M** (mute) and **S** (solo, only this one); with every stem at full level you hear the recording itself, so nothing changes until you touch the mixer. Stems follow speed, pitch, loops, EQ and the stereo mix like the recording does, and come back instantly the next time you open the file (they're kept until they pass 6 GB in total; Settings → Stems shows the space and can delete them, or the model). **Notes from** in the spectrum pane points the spectrum, chord guess, piano roll and Find tuning at one stem: the bass stem makes bass lines much easier to read. Muting a stem, soloing one or going back to the full mix can also be footswitch actions or keys.
+
+**Export and record.** **Export** saves the selection or the whole track as a WAV, with the speed, pitch, mix and EQ you're hearing (including your stem mix), or with stems, one file per stem. At 100 % speed and no pitch shift the file holds the samples exactly as they are. **Record** takes a new track from any input (the desktop app keeps takes in Music/Chord Remote recordings).
 
 **Projects.** Markers, loops, notes and settings are saved for each recording automatically and come back when you open it again. **Save** (Ctrl+S) writes them to a `.chordremote` file you can move or share; opening one finds its recording again (the desktop app looks where it was and beside the project; the browser asks you to pick it).
 
@@ -68,7 +70,7 @@ Every gesture can be remapped (or switched off) from the menu under its footswit
 | Diminished | dim triad or dim7 | Loop A–B: start, end, clear |
 | Semitone cluster | two notes a semitone apart, struck together | Next speed (100 → 75 → 50 → 35 → 20 %) |
 
-Other actions to map them to include half speed, back to the start, the next or previous section or measure, looping the current measure or section, and jumping to a tenth of the track.
+Other actions to map them to include half speed, back to the start, the next or previous section or measure, looping the current measure or section, jumping to a tenth of the track, and muting or soloing a stem (say, your own part, for a play-along track).
 
 ### Your voicings
 
@@ -91,6 +93,8 @@ If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant cho
 ## How it works
 
 **Playback.** A file is decoded in full and played through [Signalsmith Stretch](https://signalsmith-audio.co.uk/code/stretch/) (a phase-vocoder time-stretch running in an AudioWorklet), then the stereo mix, the EQ and the volume; a video's picture follows the audio. Two changes to the library's web wrapper are applied at build time (`tools/patch-stretch.js`), both measured with test tones: during continuous playback it is fed new input instead of re-seeking every 128 samples, which had put every frequency about 0.4 Hz sharp (14 cents on a low A), and pitch shifts are done by resampling the input and stretching by the matching extra amount, since the library's own transposition came out 4–20 cents sharp on low notes. With both, test tones from 41 Hz to 1 kHz come out within 0.2 cents at every speed and shift tried. Below about 50 % speed the stretch blurs each moment's pitch slightly on purpose, as slow-downs do; shifting up asks it for more stretch, so a big shift up at a low speed blurs a little more.
+
+**Stems.** Demucs is Meta AI's music source separation model; htdemucs_ft is a bag of four Hybrid Transformer Demucs networks, each fine-tuned for one stem. `tools/demucs/export.py` exports the network (everything between the STFT and the inverse STFT) from demucs 4.1's own code to ONNX with every weight left out, plus a manifest of where each weight goes; the app ships that 1 MB graph and fills in the official weights at run time from the safetensors files on huggingface.co/adefossez/HTDemucs-ft (pinned to one revision, checked for the right architecture, shapes and size). `src/js/demucs.js` does the rest the way demucs' `apply_model` does: the track normalised as a whole, a quarter-second shift, 7.8 s chunks overlapping by a quarter and cross-faded with triangular weights, the STFT and inverse STFT as `torch.stft` computes them, and each network's waveform and spectrogram outputs added. Compared with demucs itself in PyTorch on the same weights, the result is 75–90 dB apart with ONNX Runtime's native kernels and 50–60 dB apart with the WebAssembly ones the app uses (rounding: inaudible, and far below the separation's own errors). ONNX Runtime Web runs it in a worker: on the graphics card through WebGPU when a real one is there (software renderers are skipped, and a card's first chunk is checked against the processor's result the first time it's used; if it differs or fails, the separation carries on on the processor), otherwise in WebAssembly on all but one of the processor's threads. The desktop app switches on the threads (a web page only gets them when cross-origin isolated, which would break the YouTube player) and WebGPU on cards Chrome hasn't enabled it for on Linux. The stems are kept as 16-bit files in the app's private storage; playback runs them through a second, eight-channel stretch node driven together with the recording's.
 
 **Notes and chords.** A Welch-averaged spectrum (16384-point FFT on a half-rate mono copy) is peak-picked, a harmonic sieve guesses the notes (strongest fundamental first, removing its overtones), and the notes' pitch classes are matched against 30 chord types, with slash chords for a foreign bass. Tuning is the circular mean of the peaks' deviation from the A = 440 grid. The piano roll runs the note guesser every 50 ms in a worker.
 
@@ -124,7 +128,12 @@ node test/trace-chord.js bass bassFinger 43,45,50   # frame-by-frame view of one
 python3 test/e2e.py           # real Chrome, fake microphone, local test video (see header for setup)
 python3 test/pwa_check.py     # installable? controlled by the service worker? starts with the server stopped?
 xvfb-run python3 test/desktop_e2e.py   # the packaged Linux app: fake microphone, local test video, single window
+npm run test:stems            # stem separation's STFT, chunking and weight reading
+python3 test/stems_e2e.py     # separating, the mixer, notes from a stem, exporting stems, the kept model (Chrome)
+xvfb-run python3 test/desktop_stems_e2e.py   # the same in the packaged app: threads, no software GPU
 ```
+
+The stems tests use stand-in weights in the official format (random values, made by `tools/demucs/reference.py weights /tmp/fakehf/hf`, which needs PyTorch and demucs as described in `tools/demucs/export.py`) from a local stand-in for Hugging Face. To check the separation against Demucs itself: `python tools/demucs/reference.py stems 20 /tmp/ref/s20 /tmp/fakehf/hf`, then `node --no-warnings test/stems_ref.mjs /tmp/ref/s20 /tmp/fakehf/hf`. `python tools/demucs/export.py` remakes `src/stems/`.
 
 The desktop app (`desktop/main.js`) is the same page in an Electron window. It serves `app/` from a small web server inside the app on `127.0.0.1:47219`, because YouTube only embeds in pages with a web address and the microphone needs a secure origin, which 127.0.0.1 is. The port is fixed so settings are found again on the next start; if something else holds it, the app still starts, with default settings for that run.
 
@@ -138,9 +147,12 @@ The desktop app (`desktop/main.js`) is the same page in an Electron window. It s
 - Files over about 900 MB open in a simple mode without the waveform, pitch shift or analysis.
 - The gestures control only the player inside the app. To drive video on other sites, or Spotify and mpv, the engine needs another output. Options are a browser extension, or on Linux, MPRIS commands such as `playerctl play-pause` and `playerctl position 5-` from a small native wrapper.
 - Some YouTube videos block embedding; the page says so when that happens.
+- Stems need the recording as a file (not YouTube). Separating takes memory: Chrome used up to about 4 GB in all while separating a 4-minute song, and the loaded stems take about 4× the recording's decoded size. In a browser without cross-origin isolation (the usual case) the processor version runs on one thread only, so there the desktop app or a WebGPU-capable browser is much faster. GPU separation is checked in Chrome's software renderer on a scaled-down network (it matched PyTorch to 125 dB); it hasn't been run on a real graphics card in testing.
 - The Linux desktop app and Chrome are tested automatically. The Windows and macOS builds come out of CI without an automated test run; Firefox supports everything the page uses but hasn't been tested.
 
 ## Third-party code and fonts
 
 - Signalsmith Stretch 1.3.2, © 2022 Geraint Luff / Signalsmith Audio Ltd., MIT licence (`src/vendor/SignalsmithStretch-LICENSE.txt`); the web wrapper is patched as described above.
 - Archivo, SIL Open Font License 1.1 (`src/fonts/OFL.txt`).
+- ONNX Runtime Web 1.31.1, © Microsoft Corporation, MIT licence (`src/vendor/onnxruntime-LICENSE.txt`).
+- Demucs (the network in `src/stems/htdemucs.onnx`, exported without weights), © Meta Platforms, MIT licence. The htdemucs_ft weights aren't part of Chord Remote: the app downloads them from the Demucs author's Hugging Face repository when you first separate stems. Their terms are less clear than the code's (the original release called the pretrained models research use, following the MUSDB training data), so check them before building anything you sell on them.

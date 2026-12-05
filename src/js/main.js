@@ -12,10 +12,12 @@ import { Shortcuts } from './shortcuts.js';
 import { initFootswitches } from './footswitches.js';
 import { initSpectrum } from './spectrum.js';
 import { flatEq, EQ_FREQS } from './effects.js';
-import { renderAudio, encodeWav } from './audiofile.js';
+import { renderAudio, encodeWav, decode44 } from './audiofile.js';
 import { Recorder } from './record.js';
 import { THEMES, TOKENS, applyTheme, onTheme, baseColours, palette, contrast, validHex } from './theme.js';
 import { fingerprint, autoLoad, autoStore, projectText, parseProject, saveProjectFile } from './project.js';
+import { initStems, stemGains, STEMS } from './stems.js';
+import * as stemStore from './stemstore.js';
 
 const app = new Emitter();
 app.S = loadSettings();
@@ -98,6 +100,7 @@ app.applyEffects = (live) => {
 let loadToken = 0;
 function closeMedia() {
   persistNow();
+  if (app.stems) app.stems.onClose();
   P.detach();
   video.pause();
   if (video.src) { URL.revokeObjectURL(video.src); video.removeAttribute('src'); video.load(); }
@@ -168,6 +171,7 @@ async function openFile(file, opts) {
   overview.invalidate();
   restoreState(file.name);
   updateTitle();
+  app.stems.onOpen();
 }
 
 const FILE_HELP = 'YouTube refuses to play inside pages opened straight from disk. Use the desktop app, or run <code>./serve.sh</code> in the Chord Remote folder and open <code>http://localhost:8000/app/</code>.';
@@ -210,6 +214,7 @@ async function openYouTube(text) {
   overview.invalidate();
   restoreState();
   updateTitle();
+  app.stems.onOpen();
 }
 
 // ------------------------------------------------------- per-recording state
@@ -219,7 +224,7 @@ function snapshot() {
     : { kind: 'file', name: m.name, size: m.size, path: m.path || undefined, duration: +view.duration.toFixed(3) };
   return {
     media, doc: doc.data(),
-    fx: { rate: P.rate, semis: P.semis, cents: P.cents, eq: app.fxState.eq, mix: app.fxState.mix },
+    fx: { rate: P.rate, semis: P.semis, cents: P.cents, eq: app.fxState.eq, mix: app.fxState.mix, stems: app.stems.mix },
     view: { t0: +view.t0.toFixed(3), pps: +view.pps.toFixed(3) },
     selection: view.sel, loopOn: app.loopOn, position: +P.time().toFixed(3),
   };
@@ -240,6 +245,7 @@ function restoreState(name) {
   const mix = fx.mix || {};
   app.fxState.mix = { mode: ['stereo', 'mono', 'karaoke'].includes(mix.mode) ? mix.mode : 'stereo', pan: Math.max(-1, Math.min(1, +mix.pan || 0)), keepLow: mix.keepLow !== false };
   app.applyEffects(true);
+  app.stems.setMixState(fx.stems);
   app.loopOn = !(st && st.loopOn === false);
   pendingView = st || null;
   if (P.kind !== 'yt') applyPendingView();
@@ -257,6 +263,7 @@ function applyPendingView() {
 }
 doc.on('change', (why) => { if (why !== 'load' && why !== 'drag') schedulePersist(); });
 P.on('fx', () => { schedulePersist(); renderToolbar(); });
+app.on('stemsMix', () => schedulePersist());
 window.addEventListener('beforeunload', persistNow);
 setInterval(() => { if (P.playing()) persistNow(); }, 15000);
 
@@ -420,6 +427,13 @@ app.gestureActions = {
   jumpNote: { group: 'Jump', label: () => 'Jump, then play a note', run: () => (app.armJump ? app.armJump() : 'Not listening') },
 };
 for (let k = 0; k <= 9; k++) app.gestureActions['jump' + k] = { group: 'Jump', label: () => (k ? `Jump to ${k * 10}%` : 'Jump to the start'), run: () => jumpTenth(k) };
+// stems: mute or solo one, or back to everything
+for (const { id, label, noun } of STEMS) {
+  const Id = id[0].toUpperCase() + id.slice(1);
+  app.gestureActions['mute' + Id] = { group: 'Stems', label: () => `Mute ${noun} on/off`, run: () => app.stems.toggleMute(id) };
+  app.gestureActions['solo' + Id] = { group: 'Stems', label: () => `${label} alone on/off`, run: () => app.stems.toggleSolo(id) };
+}
+app.gestureActions.stemsFull = { group: 'Stems', label: () => 'All stems back (full mix)', run: () => app.stems.fullMix() };
 
 // keyboard commands
 const say = (r) => { if (r) app.toast(r, 'keyboard'); };
@@ -468,9 +482,17 @@ const commands = {
   redo: { label: 'Redo', run: () => { if (doc.redo()) app.toast('Redone', ''); } },
 };
 for (let k = 0; k <= 9; k++) commands['jump' + k] = { label: k ? `Jump to ${k * 10}%` : 'Jump to the start (0%)', run: () => { if (need()) say(jumpTenth(k)); } };
+for (const { id, label, noun } of STEMS) {
+  const Id = id[0].toUpperCase() + id.slice(1);
+  commands['mute' + Id] = { label: `Stems: mute ${noun} on/off`, run: () => say(app.stems.toggleMute(id)) };
+  commands['solo' + Id] = { label: `Stems: ${label} alone on/off`, run: () => say(app.stems.toggleSolo(id)) };
+}
+commands.stemsFull = { label: 'Stems: all back (full mix)', run: () => say(app.stems.fullMix()) };
+commands.stemsPage = { label: 'Stems page of the effects panel', run: () => fx.toggle('stems') };
 const ORDER = ['toggle', 'playHeld', 'playSelection', 'back', 'forward', 'toStart', 'toEnd', 'jump0', 'jump1', 'jump2', 'jump3', 'jump4', 'jump5', 'jump6', 'jump7', 'jump8', 'jump9', 'markS', 'markM', 'markB', 'addText',
   'prevBeat', 'nextBeat', 'prevMeasure', 'nextMeasure', 'prevSection', 'nextSection', 'selectMeasure', 'selectSection', 'loopAB', 'loopToggle',
-  'speed100', 'speed50', 'speed25', 'speedUp', 'speedDown', 'pitchUp', 'pitchDown', 'mixLeft', 'mixCentre', 'mixRight', 'mixStereo', 'karaoke', 'zoomIn', 'zoomOut', 'zoomFit', 'fx', 'open', 'save', 'undo', 'redo'];
+  'speed100', 'speed50', 'speed25', 'speedUp', 'speedDown', 'pitchUp', 'pitchDown', 'mixLeft', 'mixCentre', 'mixRight', 'mixStereo', 'karaoke',
+  'stemsPage', 'muteVocals', 'soloVocals', 'muteDrums', 'soloDrums', 'muteBass', 'soloBass', 'muteOther', 'soloOther', 'stemsFull', 'zoomIn', 'zoomOut', 'zoomFit', 'fx', 'open', 'save', 'undo', 'redo'];
 const keys = new Shortcuts(app, commands, ORDER);
 
 function setMix(mode, pan) {
@@ -539,6 +561,8 @@ view.on('edit-text', (id, x, y) => textPopover(id, x, y));
 
 // ------------------------------------------------------------- toolbar
 const fx = initFx(app);
+app.openFx = (page) => fx.open(page);
+initStems(app);
 function renderPresets() {
   const box = $('#speedPresets');
   const steps = String(S.speeds).split(/[\s,]+/).map(Number).filter((x) => x >= 5 && x <= 200).slice(0, 8);
@@ -651,29 +675,51 @@ $('#exportBtn').addEventListener('click', () => {
   if (P.semis || P.cents) fxs.push(`pitch ${pitchLabel(P.semis, P.cents)}`);
   if (app.fxState.mix.mode !== 'stereo') fxs.push(app.fxState.mix.mode === 'karaoke' ? 'karaoke' : 'mono mix');
   if (app.fxState.eq.on !== false && app.fxState.eq.gains.some((g) => g)) fxs.push('EQ');
+  const stemsOn = app.stems.loaded, gains = stemsOn ? stemGains(app.stems.mix) : null;
+  if (gains) fxs.unshift('your stem mix');
   app.pop.show(r.left, r.bottom, `<h4>Export audio</h4>
     <div class="seg" role="radiogroup" aria-label="What to export">
       <button type="button" role="radio" data-what="sel" aria-checked="${!!sel}" ${sel ? '' : 'disabled'}>The selection</button><button type="button" role="radio" data-what="all" aria-checked="${!sel}">Whole track</button>
     </div>
-    <p class="fx-note">As you hear it: ${fxs.length ? fxs.join(', ') : 'no changes'}. Saved as a WAV file.</p>
+    ${stemsOn ? `<div class="seg" role="radiogroup" aria-label="Which sound">
+      <button type="button" role="radio" data-how="mix" aria-checked="true">As you hear it</button><button type="button" role="radio" data-how="each" aria-checked="false">Each stem, one file each</button>
+    </div>` : ''}
+    <p class="fx-note" data-what-note>As you hear it: ${fxs.length ? fxs.join(', ') : 'no changes'}. Saved as a WAV file.</p>
     <p class="fx-note" data-progress></p>
     <div class="row"><button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-ok>Export</button></div>`, (el) => {
-    let what = sel ? 'sel' : 'all';
+    let what = sel ? 'sel' : 'all', how = 'mix';
     el.querySelectorAll('[data-what]').forEach((b) => b.addEventListener('click', () => { what = b.dataset.what; el.querySelectorAll('[data-what]').forEach((x) => x.setAttribute('aria-checked', String(x === b))); }));
+    const note = el.querySelector('[data-what-note]');
+    const eachFx = fxs.filter((x) => x !== 'your stem mix');
+    el.querySelectorAll('[data-how]').forEach((b) => b.addEventListener('click', () => {
+      how = b.dataset.how; el.querySelectorAll('[data-how]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+      note.textContent = how === 'each' ? `Four WAV files (vocals, drums, bass, other) at full level${eachFx.length ? ', with ' + eachFx.join(', ') : ''}.` : `As you hear it: ${fxs.length ? fxs.join(', ') : 'no changes'}. Saved as a WAV file.`;
+    }));
     el.querySelector('[data-cancel]').onclick = () => app.pop.close();
     const ok = el.querySelector('[data-ok]'), prog = el.querySelector('[data-progress]');
     ok.onclick = async () => {
       ok.disabled = true;
       const a = what === 'sel' && sel ? sel.a : 0, b = what === 'sel' && sel ? sel.b : P.duration();
       const base = app.media.name.replace(/\.[^.]+$/, '');
-      const name = `${base}${what === 'sel' ? ` ${a.toFixed(1)}-${b.toFixed(1)}s` : ''}${Math.abs(P.rate - 1) > 0.001 ? ' ' + Math.round(P.rate * 100) + '%' : ''}${P.semis ? ` ${P.semis > 0 ? '+' : ''}${P.semis}st` : ''}.wav`;
+      const suffix = `${what === 'sel' ? ` ${a.toFixed(1)}-${b.toFixed(1)}s` : ''}${Math.abs(P.rate - 1) > 0.001 ? ' ' + Math.round(P.rate * 100) + '%' : ''}${P.semis ? ` ${P.semis > 0 ? '+' : ''}${P.semis}st` : ''}`;
+      const opts = { a, b, rate: P.rate, semitones: P.semis + P.cents / 100, fx: app.fxState };
       try {
-        prog.textContent = 'Rendering…';
-        const wav = await renderAudio(app.mediaFile, { a, b, rate: P.rate, semitones: P.semis + P.cents / 100, fx: app.fxState }, (p) => { prog.textContent = `Rendering… ${Math.round(p * 100)}%`; });
+        const jobs = []; // [{ name, input }]
+        if (how === 'each') for (const st of STEMS) jobs.push({ name: `${base} - ${st.label.toLowerCase()}${suffix}.wav`, input: async () => (await app.stems.stems44())[st.id] });
+        else if (gains) jobs.push({ name: `${base} (stem mix)${suffix}.wav`, input: async () => mixStems(await app.stems.stems44(), gains) });
+        else jobs.push({ name: `${base}${suffix}.wav`, input: null });
+        const files = [];
+        for (let i = 0; i < jobs.length; i++) {
+          const pre = jobs.length > 1 ? `${i + 1} of ${jobs.length}: ` : '';
+          prog.textContent = pre + 'Rendering…';
+          const wav = await renderAudio(app.mediaFile, Object.assign({ input: jobs[i].input }, opts), (p) => { prog.textContent = `${pre}Rendering… ${Math.round(p * 100)}%`; });
+          files.push({ name: jobs[i].name, bytes: new Uint8Array(wav) });
+        }
         prog.textContent = 'Saving…';
         let where = null;
-        if (app.desktop && app.desktop.saveAudio) { const res = await app.desktop.saveAudio(new Uint8Array(wav), { name }); where = res && res.path; }
-        else where = await saveBlob(new Blob([wav], { type: 'audio/wav' }), name);
+        if (files.length > 1) where = await saveFiles(files);
+        else if (app.desktop && app.desktop.saveAudio) { const res = await app.desktop.saveAudio(files[0].bytes, { name: files[0].name }); where = res && res.path; }
+        else where = await saveBlob(new Blob([files[0].bytes], { type: 'audio/wav' }), files[0].name);
         if (prog.isConnected) app.pop.close(); // unless another popover has replaced this one
         if (where) app.toast('Exported', String(where).split(/[\\/]/).pop());
         else { ok.disabled = false; prog.textContent = ''; }
@@ -681,6 +727,32 @@ $('#exportBtn').addEventListener('click', () => {
     };
   });
 });
+/** The stems summed with the mixer's gains, at 44.1 kHz. */
+function mixStems(stems, gains) {
+  const n = stems.vocals[0].length, L = new Float32Array(n), R = new Float32Array(n);
+  for (const { id } of STEMS) {
+    const g = gains[id];
+    if (!g) continue;
+    const [l, r] = stems[id];
+    for (let i = 0; i < n; i++) { L[i] += g * l[i]; R[i] += g * r[i]; }
+  }
+  return [L, R];
+}
+/** Several WAV files: the desktop app asks for a folder once; browsers download each. */
+async function saveFiles(files) {
+  if (app.desktop && app.desktop.saveAudioFiles) {
+    const res = await app.desktop.saveAudioFiles(files);
+    return res && res.dir;
+  }
+  for (const f of files) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([f.bytes], { type: 'audio/wav' })); a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  return files.length + ' files';
+}
 async function saveBlob(blob, name) {
   if (window.showSaveFilePicker) {
     try {
@@ -765,7 +837,7 @@ async function fillOutputs() {
   if (sel.disabled) $('#outDevNote').textContent = 'This browser always plays through the system default output.';
 }
 $('#outDev').addEventListener('change', (e) => { S.outputDevice = e.target.value; app.save(); if (outP) outP.then(applySink).catch(() => {}); else applySink(null); });
-function openDrawer() { fillOutputs(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false; $('#openSettings').setAttribute('aria-expanded', 'true'); keys.render($('#keys')); $('#closeSettings').focus(); }
+function openDrawer() { fillOutputs(); renderStemUsage(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false; $('#openSettings').setAttribute('aria-expanded', 'true'); keys.render($('#keys')); $('#closeSettings').focus(); }
 function closeDrawer() { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); scrim.hidden = true; $('#openSettings').setAttribute('aria-expanded', 'false'); }
 $('#openSettings').addEventListener('click', openDrawer);
 $('#closeSettings').addEventListener('click', closeDrawer);
@@ -782,7 +854,27 @@ function bindSettings() {
   const bpb = $('#bpb'), obpb = $('#o-bpb');
   bpb.value = S.beatsPerBar; obpb.textContent = S.beatsPerBar;
   bpb.oninput = () => { S.beatsPerBar = +bpb.value; obpb.textContent = S.beatsPerBar; doc.defaultBeats = S.beatsPerBar; view.dirty = true; app.save(); };
+  const sd = $('#stemDevice'); sd.value = S.stemDevice === 'cpu' ? 'cpu' : 'auto';
+  sd.onchange = () => { S.stemDevice = sd.value; app.save(); };
+  renderStemUsage();
 }
+function renderStemUsage() {
+  const u = stemStore.usage(), gb = (x) => (x >= 1e9 ? (x / 1e9).toFixed(1) + ' GB' : Math.round(x / 1e6) + ' MB');
+  $('#stemUsage').textContent = u.count ? `Stems are kept for ${u.count} recording${u.count === 1 ? '' : 's'} (${gb(u.bytes)}), so they open instantly next time. The oldest go once they pass ${gb(stemStore.LIMIT)}.` : 'No stems kept yet.';
+  $('#stemsClear').disabled = !u.count;
+}
+app.on('stems', () => { if ($('#drawer').classList.contains('open')) renderStemUsage(); });
+$('#stemsClear').addEventListener('click', async () => {
+  await stemStore.clear();
+  if (app.stems.loaded) await app.stems.remove();
+  renderStemUsage();
+  app.toast('Kept stems deleted', 'Separate a recording again to get its stems back');
+});
+$('#modelClear').addEventListener('click', async () => {
+  if (app.stems.job) { app.toast('Separating right now', 'Cancel it first, then delete the model'); return; }
+  const gone = await caches.delete('chord-remote-models-v1').catch(() => false);
+  app.toast(gone ? 'Model deleted' : 'No model downloaded', gone ? 'It downloads again the next time you separate stems' : '');
+});
 $('#keysReset').addEventListener('click', () => keys.reset());
 $('#reset').addEventListener('click', () => {
   const keep = ['learned', 'lastUrl', 'deviceId', 'channel', 'instrument', 'noiseRefDb', 'keymap', 'tab', 'outputDevice', 'recordDevice', 'theme', 'customTheme', 'voicings'];
@@ -858,7 +950,7 @@ requestAnimationFrame(frame);
 
 // test hook (used by the automated tests; harmless otherwise)
 window.__chordRemote = {
-  app, player: P, S, doc, view, openFile, openYouTube, rec, renderAudio,
+  app, player: P, S, doc, view, openFile, openYouTube, rec, renderAudio, stemStore, decode44,
   get audio() { return pedals.audio; },
   get log() { return pedals.logItems; },
   loop: { get a() { return P.loop ? P.loop.a : view.pendingA; }, get b() { return P.loop ? P.loop.b : null; } },

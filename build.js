@@ -20,6 +20,20 @@ esbuild.buildSync({
   bundle: true, format: 'iife', target: ['chrome110'], outfile: path.join(out, 'app.js'),
   legalComments: 'inline', logLevel: 'warning',
 });
+// stem separation: its worker (a module, so it can load ONNX Runtime's own modules), the network
+// without weights, and ONNX Runtime Web: the plain build for the processor, the WebGPU one for graphics cards
+esbuild.buildSync({
+  entryPoints: [here('src/js/stemsworker.js')], bundle: true, format: 'esm', target: ['chrome120'], outfile: path.join(out, 'stemsworker.js'),
+  minify: true, legalComments: 'inline', logLevel: 'warning',
+});
+fs.mkdirSync(path.join(out, 'stems'), { recursive: true });
+for (const f of ['htdemucs.onnx', 'htdemucs.json']) fs.copyFileSync(here('src/stems', f), path.join(out, 'stems', f));
+const ortDir = here('node_modules/onnxruntime-web/dist');
+fs.mkdirSync(path.join(out, 'vendor/ort'), { recursive: true });
+for (const f of ['ort.wasm.min.mjs', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm',
+  'ort.webgpu.min.mjs', 'ort-wasm-simd-threaded.asyncify.mjs', 'ort-wasm-simd-threaded.asyncify.wasm']) fs.copyFileSync(path.join(ortDir, f), path.join(out, 'vendor/ort', f));
+fs.copyFileSync(here('src/vendor/onnxruntime-LICENSE.txt'), path.join(out, 'vendor/ort/LICENSE.txt'));
+fs.copyFileSync(here('src/stems/NOTICE.txt'), path.join(out, 'stems/NOTICE.txt'));
 fs.copyFileSync(here('src/index.html'), path.join(out, 'index.html'));
 fs.copyFileSync(here('src/app.css'), path.join(out, 'app.css'));
 const stretchDir = here('node_modules/signalsmith-stretch');
@@ -29,8 +43,8 @@ for (const f of fs.readdirSync(here('src/fonts'))) fs.copyFileSync(here('src/fon
 for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) fs.copyFileSync(here('src/pwa', f), path.join(out, f));
 
 const hash = crypto.createHash('sha1');
-for (const f of ['index.html', 'app.css', 'app.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest']) hash.update(fs.readFileSync(path.join(out, f)));
+for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest']) hash.update(fs.readFileSync(path.join(out, f)));
 const version = hash.digest('hex').slice(0, 10);
 fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(here('src/pwa/sw.js'), 'utf8').replace('__VERSION__', version));
 const kb = (f) => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
-console.log(`app/: app.js ${kb('app.js')}, app.css ${kb('app.css')}, stretch ${kb('vendor/SignalsmithStretch.js')}; service worker ${version}`);
+console.log(`app/: app.js ${kb('app.js')}, app.css ${kb('app.css')}, stretch ${kb('vendor/SignalsmithStretch.js')}, stems worker ${kb('stemsworker.js')}; service worker ${version}`);
