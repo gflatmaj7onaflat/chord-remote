@@ -3,6 +3,7 @@
 import { $, $$, esc, fmt, clamp, pitchLabel, noteName } from './util.js';
 import { RefTone } from './tone.js';
 import { EQ_FREQS, EQ_MIN, EQ_MAX, EQ_PRESETS, flatEq } from './effects.js';
+import { C, onTheme } from './theme.js';
 
 const SPEED_PRESETS = [200, 150, 125, 110, 100, 90, 80, 75, 70, 60, 50, 45, 40, 35, 30, 25, 20, 10];
 
@@ -149,16 +150,16 @@ export function initFx(app) {
     cx.clearRect(0, 0, g.W, g.H);
     cx.font = '500 10px "Archivo", sans-serif'; cx.textBaseline = 'middle';
     for (const d of [12, 6, 0, -6, -12, -18, -24, -30]) {
-      cx.fillStyle = d === 0 ? 'rgba(237,228,204,.45)' : 'rgba(237,228,204,.1)';
+      cx.fillStyle = d === 0 ? C.eqZero : C.eqGrid;
       cx.fillRect(0, Math.round(g.y(d)), g.W, 1);
-      cx.fillStyle = 'rgba(179,173,153,.8)'; cx.fillText((d > 0 ? '+' : '') + d, 3, g.y(d) - 6);
+      cx.fillStyle = C.eqText; cx.fillText((d > 0 ? '+' : '') + d, 3, g.y(d) - 6);
     }
     const on = app.fxState.eq.on !== false, gains = app.fxState.eq.gains;
     EQ_FREQS.forEach((f, i) => {
       const x = i * g.bw + 2, w = g.bw - 4, v = gains[i] || 0, y0 = g.y(0), y1 = g.y(v);
-      cx.fillStyle = !on ? 'rgba(237,228,204,.25)' : v < 0 ? 'rgba(255,75,62,.85)' : '#ede4cc';
+      cx.fillStyle = !on ? C.eqOff : v < 0 ? C.eqCut : C.eqBar;
       cx.fillRect(x, Math.min(y0, y1), w, Math.max(2, Math.abs(y1 - y0)));
-      if (LABELS[f]) { cx.fillStyle = 'rgba(179,173,153,.9)'; cx.textAlign = 'center'; cx.fillText(LABELS[f], x + w / 2, g.H - 8); cx.textAlign = 'left'; }
+      if (LABELS[f]) { cx.fillStyle = C.eqText; cx.textAlign = 'center'; cx.fillText(LABELS[f], x + w / 2, g.H - 8); cx.textAlign = 'left'; }
     });
   }
   let eqDrag = null;
@@ -180,6 +181,7 @@ export function initFx(app) {
     if (i >= 0 && i < EQ_FREQS.length) { app.fxState.eq.gains[i] = 0; app.applyEffects(); }
   });
   new ResizeObserver(drawEq).observe(eqCv);
+  onTheme(() => drawEq());
 
   // -------------------------------------------------------------------- mix
   $$('#mixMode button').forEach((b) => b.addEventListener('click', () => { app.fxState.mix.mode = b.dataset.mode; app.applyEffects(); }));

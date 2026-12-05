@@ -1,7 +1,7 @@
 {
   "name": "chord-remote",
   "productName": "Chord Remote",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Slow-down, looping and transcription player you can control with chords and slides played on your instrument",
   "homepage": "https://github.com/gflatmaj7onaflat/chord-remote",
   "repository": {

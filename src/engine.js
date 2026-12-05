@@ -5,6 +5,9 @@
  *   chord classes  aug (augmented triad), dim (diminished triad or dim7), cluster (semitone double stop)
  *   dominant sus   sus: the bass note plus its b7 and 4th and/or 9th, no 3rd (F/G, C/D, G7sus4, Dm7/G)
  *   glissandos     glissUp, glissDown
+ *   your voicings  exact voicings picked by the player: the same notes stacked the same way from the bass
+ *                  up (intervals and spacing), in any key or only at the picked pitches
+ *   jump notes     after armNote(), the next single note plucked (its pitch class) is reported
  *
  * Pipeline per hop (~21 ms):
  *   level + onset  -> RMS in dBFS, adaptive noise gate, energy-rise onsets
@@ -204,6 +207,7 @@
       this.sr = sampleRate;
       this.opts = JSON.parse(JSON.stringify(DEFAULTS));
       this.learned = {};
+      this.voicings = [];
       this._ready = false;
       this.setOptions(options || {});
     }
@@ -236,6 +240,21 @@
       this.learning = { cls, startT: this.samples / this.sr, onsetId: null, acc: new Float64Array(12), n: 0 };
     }
     cancelLearn() { this.learning = null; }
+    /** Your voicings: [{ id, notes: [midi…] (2 or more), fixed: only at these pitches, name, enabled }]. */
+    setVoicings(list) {
+      this.voicings = [];
+      for (const v of list || []) {
+        const notes = [...new Set((v.notes || []).map((n) => Math.round(+n)).filter(Number.isFinite))].sort((a, b) => a - b);
+        if (notes.length < 2) continue;
+        this.voicings.push({ id: String(v.id), name: String(v.name || ''), notes, iv: notes.map((n) => n - notes[0]), fixed: !!v.fixed, enabled: v.enabled !== false });
+      }
+    }
+    /** Listen to the next strum and report the notes that ring through it ('captured' or 'captureFailed'). */
+    capture() { this.capturing = { startT: this.samples / this.sr, onsetId: null, frames: 0, counts: new Map() }; }
+    cancelCapture() { this.capturing = null; }
+    /** Report the next single note plucked within `sec` seconds ('note', or 'noteTimeout'). */
+    armNote(sec) { this.noteArm = { armT: this.samples / this.sr, until: this.samples / this.sr + (sec || 2), startOnset: this.onset ? this.onset.id : 0, onsetId: null, midis: [] }; }
+    cancelNote() { this.noteArm = null; }
     // Measure the hands-off noise level for `sec` seconds; emits 'calibrated' or 'calibrateFailed'.
     calibrate(sec) { this.calib = { until: this.samples / this.sr + (sec || 1.5), levels: [], onsets: this.onsetCount }; }
 
@@ -287,6 +306,8 @@
       this.lastFireT = -10;
       this.votes = [];
       this.learning = null;
+      this.capturing = null;
+      this.noteArm = null;
       this.lastChord = null;
       this.motion = [];
       this._resetGliss();
@@ -371,13 +392,17 @@
       this.quietRun = loud ? 0 : this.quietRun + this.hopSec;
 
       // ---- detectors ----
-      this._glissFrame(t, loud ? this._pitch() : null, events, attack ? 99 : rise);
+      const pitch = loud ? this._pitch() : null;
+      this._glissFrame(t, pitch, events, attack ? 99 : rise);
+      if (this.noteArm) this._noteFrame(t, pitch, events);
       this._chordFrame(t, loud ? this._chroma(t) : null, events);
 
       const m = this.monitor;
       m.t = t; m.levelDb = db; m.gateDb = gate; m.midi = this.curMidi;
       m.onsetAgeMs = this.onset ? Math.round((t - this.onset.t) * 1000) : null;
       m.learning = this.learning ? this.learning.cls : null;
+      m.capturing = !!this.capturing;
+      m.noteArmed = this.noteArm ? Math.max(0, this.noteArm.until - t) : 0;
     }
 
     _calibFrame(t, db, events) {
@@ -498,6 +523,7 @@
         pa[np] = Math.pow(10, (peakDb - maxDb) / 40); // square-root compressed amplitude, loudest = 1
         np++;
       }
+      this.lastNp = np; // the peaks stay in pkF/pkA until the next hop (the voicing matcher looks at them)
       const notes = this._estimateNotes(np);
       const chroma = new Float64Array(12);
       let lowest = null;
@@ -631,6 +657,102 @@
       return { root: R, name, learned };
     }
 
+    // One of your voicings, played exactly: every picked note at its interval above the bass and nothing
+    // else that is clearly played. Leftover partials of the voicing's own notes (an octave, a twelfth or two
+    // octaves up) may show up weakly. The same chord voiced differently (another inversion, spread or
+    // doubling) doesn't match.
+    _voicingMatch(c) {
+      if (!this.voicings.length || !c || !c.notes.length) return null;
+      const ns = c.notes.filter((n) => n.w >= 0.3);
+      if (ns.length < 2) return null;
+      let bass = ns[0].midi;
+      for (const n of ns) if (n.midi < bass) bass = n.midi;
+      const rel = new Map();
+      for (const n of ns) { const i = n.midi - bass; rel.set(i, Math.max(rel.get(i) || 0, n.w)); }
+      let best = null;
+      for (const v of this.voicings) {
+        if (v.fixed && bass !== v.notes[0]) continue;
+        if (!v.iv.every((i) => rel.has(i))) continue;
+        let ok = true;
+        for (const [i, w] of rel) {
+          if (v.iv.includes(i)) continue;
+          const partial = v.iv.some((j) => i - j === 12 || i - j === 19 || i - j === 24);
+          if (w >= (partial ? 0.85 : 0.6)) { ok = false; break; }
+        }
+        if (ok && this._octaveDoubt(bass, v, ns)) ok = false;
+        if (ok && (!best || v.iv.length > best.iv.length)) best = v;
+      }
+      if (!best) return null;
+      // Low notes a step or two apart only separate once the window is long enough; until then one can show
+      // up an octave high and fake another voicing (E♭ F B♭ read as E♭ B♭ F). Wait for that window, and
+      // meanwhile don't let a built-in chord gesture fire on this strum either.
+      const fb = this.opts.refA4 * Math.pow(2, (bass - 69) / 12);
+      return { v: best, sure: c.L / this.sr >= Math.min(0.25, 2.2 / (fb * 0.109)) };
+    }
+    // A note whose fundamental is weak next to its own partials is reported an octave high, so B♭ D F A can
+    // read as B♭ F A D. If a voicing note has an unexplained spectral peak an octave below it (not a voicing
+    // note, not a partial of a lower note), it may really be that lower note: don't trust the match.
+    _octaveDoubt(bass, v, ns) {
+      const ref = this.opts.refA4, pf = this.pkF, np = this.lastNp || 0;
+      for (const i of v.iv) {
+        if (i < 12 || v.iv.includes(i - 12)) continue;
+        const m = bass + i - 12;
+        if (ns.some((d) => [12, 19, 24, 28, 31, 34, 36].includes(m - d.midi))) continue;
+        const f = ref * Math.pow(2, (m - 69) / 12), lo = f * Math.pow(2, -40 / 1200), hi = f * Math.pow(2, 40 / 1200);
+        for (let k = 0; k < np; k++) if (pf[k] >= lo && pf[k] <= hi) return true;
+      }
+      return false;
+    }
+
+    // After armNote(): the next pluck's pitch class, from frames where the pitch tracker is sure of it.
+    _noteFrame(t, p, events) {
+      const a = this.noteArm, on = this.onset;
+      if (on && on.id !== a.startOnset && on.t >= a.armT - 0.01) {
+        if (a.onsetId !== on.id) { a.onsetId = on.id; a.midis = []; }
+        const age = t - on.t;
+        if (age >= 0.03 && age <= 0.4 && p && p.conf >= 0.75) a.midis.push(p.midi);
+        if (a.midis.length >= 4) {
+          const pcs = a.midis.map((m) => ((Math.round(m) % 12) + 12) % 12), cnt = new Array(12).fill(0);
+          for (const pc of pcs) cnt[pc]++;
+          let pc = 0;
+          for (let k = 1; k < 12; k++) if (cnt[k] > cnt[pc]) pc = k;
+          if (cnt[pc] >= 0.75 * pcs.length) {
+            const ms = a.midis.filter((m, i) => pcs[i] === pc).sort((x, y) => x - y);
+            this.noteArm = null;
+            on.fired = true; on.firedGesture = 'note'; // this pluck does nothing else
+            events.push({ type: 'note', t, pc, midi: Math.round(ms[ms.length >> 1]) });
+            return;
+          }
+          if (a.midis.length > 10) a.midis = a.midis.slice(-6);
+        }
+        if (age <= 0.4) return; // still deciding on this pluck
+      }
+      if (t > a.until) { this.noteArm = null; events.push({ type: 'noteTimeout', t }); }
+    }
+
+    _captureFrame(t, c, events) {
+      const C = this.capturing, on = this.onset;
+      if (!on || on.t < C.startT) return;
+      if (C.onsetId === null) C.onsetId = on.id;
+      if (on.id !== C.onsetId) { C.onsetId = on.id; C.frames = 0; C.counts.clear(); } // restruck: start over
+      if (t - on.t < 0.12) return;
+      if (c && c.notes.length) {
+        C.frames++;
+        for (const n of c.notes) if (n.w >= 0.3) {
+          const k = C.counts.get(n.midi) || { n: 0, w: 0 };
+          k.n++; k.w += n.w; C.counts.set(n.midi, k);
+        }
+      }
+      if (!(t - on.t > 1.2 || C.frames >= 40 || (!c && C.frames >= 8))) return;
+      this.capturing = null;
+      on.fired = true; // capturing must not also trigger an action
+      let notes = [...C.counts].filter(([, k]) => k.n >= 0.5 * C.frames).sort((a, b) => a[0] - b[0]);
+      // an octave, twelfth or two octaves above a lower note is usually its partial; keep it only if it rang loud
+      notes = notes.filter(([m, k]) => !notes.some(([d]) => [12, 19, 24].includes(m - d)) || k.w / k.n >= 0.6).map(([m]) => m);
+      if (C.frames < 5 || notes.length < 1) events.push({ type: 'captureFailed', t });
+      else events.push({ type: 'captured', t, notes });
+    }
+
     _classify(raw) {
       const v = centerNorm(raw);
       if (!v) return null;
@@ -664,12 +786,15 @@
         for (const q of this.motion) { if (q.t < t - this.chordN / this.sr) continue; if (q.m < lo) lo = q.m; if (q.m > hi) hi = q.m; }
         moving = hi - lo > 0.7;
       }
-      let sus = null;
+      let sus = null, mine = null;
       if (c && c.notes.length) {
         info = this._classify(c.chroma);
         sus = this._susCheck(c);
+        const vm = this._voicingMatch(c);
+        mine = vm && vm.v;
         if (!moving) {
-          if (sus) cls = 'sus';
+          if (vm) cls = vm.sure ? 'v:' + mine.id : null; // one of your voicings: more specific than any built-in chord
+          else if (sus) cls = 'sus';
           else if (info && info.best.cmd && info.best.score >= o.threshold && info.margin >= o.margin) cls = info.best.cls;
         }
       }
@@ -678,7 +803,9 @@
       if (info) {
         let mx = 0; for (let i = 0; i < 12; i++) if (c.chroma[i] > mx) mx = c.chroma[i];
         m.chroma = Array.from(c.chroma, (x) => (mx > 0 ? x / mx : 0));
-        m.chord = sus
+        m.chord = mine
+          ? { cls: 'v:' + mine.id, cmd: true, name: mine.name || 'your voicing', score: 1, margin: 1, learned: false, voicing: mine.id }
+          : sus
           ? { cls: 'sus', cmd: true, name: sus.name, score: 1, margin: 1, learned: sus.learned }
           : { cls: info.best.cls, cmd: info.best.cmd, name: chordName(info.best, c.lowest), score: info.best.score, margin: info.margin, learned: !!info.best.learned };
         m.notes = c.notes.map((nt) => nt.midi).sort((a, b) => a - b);
@@ -694,6 +821,7 @@
       while (this.votes.length && this.votes[0].t < t - 2) this.votes.shift();
 
       if (this.learning) { this._learnFrame(t, c, info, events); m.holdFrac = 0; return; }
+      if (this.capturing) { this._captureFrame(t, c, events); m.holdFrac = 0; return; }
 
       const on = this.onset;
       // What a pluck sounds like is settled in its first 150 ms of analysis. Two or more new pitch classes
@@ -713,7 +841,7 @@
       }
       m.hint = null; m.holdFrac = 0;
       if (!cls) return;
-      if (!o.enabled[cls]) { m.hint = 'unmapped'; return; }
+      if (mine ? !mine.enabled : !o.enabled[cls]) { m.hint = 'unmapped'; return; }
       if (on && on.fired) { m.hint = on.firedGesture === cls ? 'sent' : 'not a fresh strum'; return; }
       // recognised long after its pluck = probably a later chord strummed into the ringing one, without
       // a clear energy jump; don't let it inherit the first pluck's silence
@@ -725,7 +853,7 @@
       m.holdFrac = Math.min(1, (t - on.t) / hold) * (n ? k / n : 0);
       if (t - on.t < hold) return;
       if (n >= 3 && k >= 0.75 * n) {
-        this._fire(cls, t, events, { name: m.chord.name, score: +m.chord.score.toFixed(3), margin: +m.chord.margin.toFixed(3), learned: !!m.chord.learned });
+        this._fire(cls, t, events, { name: m.chord.name, score: +m.chord.score.toFixed(3), margin: +m.chord.margin.toFixed(3), learned: !!m.chord.learned, voicing: mine ? mine.id : undefined });
       }
     }
 
@@ -830,6 +958,7 @@
     _fire(gesture, t, events, detail) {
       if (t - this.lastFireT < this.opts.cooldownMs / 1000) return;
       this.lastFireT = t;
+      if (this.noteArm) { this.noteArm = null; events.push({ type: 'noteCancelled', t }); }
       if (this.onset) { this.onset.fired = true; this.onset.firedGesture = gesture; }
       events.push(Object.assign({ type: 'gesture', gesture, t }, detail));
     }

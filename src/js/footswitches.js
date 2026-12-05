@@ -1,6 +1,8 @@
 // The Footswitches tab: instrument input, gesture recognition, the six switches and what they do.
 // Gestures keep working while the Track tab is showing; the header LED shows that.
 import { $, $$, PC, noteName } from './util.js';
+import { C } from './theme.js';
+import { initVoicings } from './voicings.js';
 
 const CR = require('../engine.js');
 
@@ -57,8 +59,14 @@ export function initFootswitches(app) {
   }
 
   // ------------------------------------------------------------ board
+  let mine = null; // your voicings (set up below, once the audio side exists)
   function actionOptions(sel) {
-    return Object.entries(ACTIONS).map(([k, a]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${a.label()}</option>`).join('');
+    let html = '', group = null;
+    for (const [k, a] of Object.entries(ACTIONS)) {
+      if ((a.group || null) !== group) { if (group) html += '</optgroup>'; group = a.group || null; if (group) html += `<optgroup label="${group}">`; }
+      html += `<option value="${k}"${k === sel ? ' selected' : ''}>${a.label()}</option>`;
+    }
+    return html + (group ? '</optgroup>' : '');
   }
   function glissEg() { return INTERVALS[S.glissSpan] ? INTERVALS[S.glissSpan] + ' or more' : S.glissSpan + ' semitones or more'; }
   function renderBoard() {
@@ -70,7 +78,7 @@ export function initFootswitches(app) {
         <div class="eg">${g.id.startsWith('gliss') ? glissEg() : g.eg}</div>
         <select aria-label="${g.name} does">${actionOptions(S.map[g.id])}</select>
         <button type="button" class="cap" aria-label="Run the ${g.name} action now" title="Run this action now"></button>
-        ${g.chord ? `<button type="button" class="teach">${S.learned[g.id] ? 'Taught · teach again' : 'Teach my voicing'}</button>` : '<span class="spacer"></span>'}
+        ${g.chord ? `<button type="button" class="teach">${S.learned[g.id] ? 'Taught · teach again' : 'Teach how I play it'}</button>` : '<span class="spacer"></span>'}
       </div>`).join('');
     board.querySelectorAll('.sw').forEach((el) => {
       const id = el.dataset.g;
@@ -85,10 +93,11 @@ export function initFootswitches(app) {
       el.querySelector('select').innerHTML = actionOptions(S.map[el.dataset.g]);
       if (el.dataset.g.startsWith('gliss')) el.querySelector('.eg').textContent = glissEg();
     });
+    if (mine) mine.refreshActions();
   }
   const swTimers = {};
   function flash(id) {
-    const el = board.querySelector(`.sw[data-g="${id}"]`);
+    const el = document.querySelector(`#screen-pedals .sw[data-g="${CSS.escape(id)}"]`);
     ledFireUntil = performance.now() + 900;
     if (!el) return;
     el.classList.add('fire', 'press');
@@ -100,7 +109,9 @@ export function initFootswitches(app) {
   // --------------------------------------------------------- triggers
   const logItems = [];
   function trigger(id, detail) {
-    const g = G[id], action = S.map[id];
+    const v = id.startsWith('v:') ? mine.find(id.slice(2)) : null;
+    if (id.startsWith('v:') && !v) return; // deleted while it rang
+    const g = v ? { name: mine.label(v) } : G[id], action = v ? v.action : S.map[id];
     flash(id);
     let result;
     const heard = detail.manual ? 'switch pressed' : detail.name ? 'heard ' + detail.name : detail.span ? `heard a ${detail.span}-semitone gliss` : '';
@@ -187,6 +198,7 @@ export function initFootswitches(app) {
     audio.ctx = ctx; audio.stream = stream; audio.running = true;
     audio.engine = new CR.Engine(ctx.sampleRate, engineOptions());
     audio.engine.setLearned(S.learned);
+    audio.engine.setVoicings(mine.forEngine());
     audio.engine.calibrate(1.5);
     $('#listen').disabled = false; $('#listen').textContent = 'Stop listening'; $('#listen').classList.remove('primary');
     setStatus('Measuring the noise for a moment. Keep your hands off the strings.');
@@ -217,6 +229,33 @@ export function initFootswitches(app) {
   $('#channel').value = S.channel;
   $('#channel').addEventListener('change', (e) => { S.channel = e.target.value; app.save(); $('#chanHint').hidden = true; });
   function applyEngine() { if (audio.engine) audio.engine.setOptions(engineOptions()); }
+  function applyVoicings() { if (audio.engine) audio.engine.setVoicings(mine.forEngine()); }
+
+  // ------------------------------------------------------ your voicings
+  mine = initVoicings(app, { actionOptions, trigger, engine: () => audio.engine, changed: applyVoicings });
+
+  // ------------------------------------------- jump: a voicing, then a note
+  // E = start, F = 10% … C♯ = 90%: frets 0-9 on the E string, in any octave
+  const JUMP_FROM = 4;
+  let jumpUntil = 0;
+  app.armJump = () => {
+    if (!audio.engine) return 'Start listening first';
+    audio.engine.armNote(2);
+    jumpUntil = performance.now() + 2000;
+    return 'Play a note: E = start … C♯ = 90%';
+  };
+  function onJumpNote(ev) {
+    jumpUntil = 0;
+    const k = (ev.pc - JUMP_FROM + 12) % 12, name = PC[ev.pc];
+    let result;
+    if (k > 9) result = 'No jump';
+    else if (!S.armed) result = 'Not sent (player control is off)';
+    else result = app.jumpTenth(k);
+    app.toast(result, k > 9 ? `${name} isn’t a tenth: E = start … C♯ = 90%` : `heard ${name}`);
+    logItems.unshift({ at: new Date(), g: 'Jump note', heard: 'heard ' + name, result });
+    logItems.length = Math.min(logItems.length, 40);
+    renderLog();
+  }
   const gateAuto = $('#gateAuto'), gateSlider = $('#gate');
   gateAuto.checked = !!S.gateAuto;
   gateSlider.value = S.gateDb;
@@ -247,7 +286,7 @@ export function initFootswitches(app) {
       const t = el.querySelector('.teach'); if (!t) return;
       const id = el.dataset.g, on = teaching && teaching.id === id;
       t.classList.toggle('on', !!on);
-      t.textContent = on ? 'Strum it now' : S.learned[id] ? 'Taught · teach again' : 'Teach my voicing';
+      t.textContent = on ? 'Strum it now' : S.learned[id] ? 'Taught · teach again' : 'Teach how I play it';
     });
     const box = $('#taught');
     const ids = Object.keys(S.learned).filter((k) => G[k]);
@@ -263,6 +302,10 @@ export function initFootswitches(app) {
 
   function onEngineEvent(ev) {
     if (ev.type === 'gesture') trigger(ev.gesture, ev);
+    else if (ev.type === 'note') onJumpNote(ev);
+    else if (ev.type === 'noteTimeout') { jumpUntil = 0; app.toast('No jump', 'No note within 2 seconds'); }
+    else if (ev.type === 'noteCancelled') jumpUntil = 0;
+    else if (ev.type === 'captured' || ev.type === 'captureFailed') mine.onCapture(ev);
     else if (ev.type === 'calibrated') {
       S.noiseRefDb = ev.noiseDb; app.save();
       setStatus(`Noise measured at ${Math.round(ev.noiseDb)} dB. Mute the strings, then play a gesture.`);
@@ -300,8 +343,9 @@ export function initFootswitches(app) {
   const gled = $('#gled'), gledText = $('#gledText');
   let gledState = '';
   function updateLed(now) {
-    const st = !audio.running ? 'off' : now < ledFireUntil ? 'fire' : 'on';
-    const text = !audio.running ? 'Gestures off' : S.armed ? 'Gestures on' : 'Gestures muted';
+    const waiting = audio.running && now < jumpUntil;
+    const st = !audio.running ? 'off' : waiting ? 'wait' : now < ledFireUntil ? 'fire' : 'on';
+    const text = !audio.running ? 'Gestures off' : waiting ? 'Play a note' : S.armed ? 'Gestures on' : 'Gestures muted';
     if (st + text !== gledState) {
       gledState = st + text;
       gled.className = 'gled ' + st;
@@ -351,9 +395,14 @@ export function initFootswitches(app) {
       pcEls.forEach((el, i) => { el.style.setProperty('--a', chroma ? chroma[i].toFixed(2) : 0); el.classList.toggle('cmd', !!m.candidate); });
       $('#holdfill').style.width = m.candidate ? Math.round(m.holdFrac * 100) + '%' : '0';
       let line;
+      const cand = m.candidate, cv = cand && cand.startsWith('v:') ? mine.find(cand.slice(2)) : null;
+      const cname = cv ? mine.label(cv) : cand && G[cand] ? G[cand].name : '';
+      const cact = cv ? cv.action : cand ? S.map[cand] : null;
       if (teaching) line = `Strum your ${G[teaching.id].name.toLowerCase()} voicing and let it ring.`;
-      else if (m.candidate && m.hint && HINTS[m.hint]) line = HINTS[m.hint](G[m.candidate].name.toLowerCase());
-      else if (m.candidate) line = `${G[m.candidate].name}: ${ACTIONS[S.map[m.candidate]].label()}`;
+      else if (m.capturing) line = 'Strum the voicing and let it ring.';
+      else if (now < jumpUntil) line = 'Play a note to jump: E = start, F = 10% … C♯ = 90%.';
+      else if (cand && m.hint && HINTS[m.hint]) line = HINTS[m.hint](cv ? `your ${cname} voicing` : cname.toLowerCase());
+      else if (cand && (cv || G[cand])) line = `${cname}: ${ACTIONS[cact] ? ACTIONS[cact].label() : 'Nothing'}`;
       else if (statusOverride && now < statusUntil) line = statusOverride;
       else if (m.levelDb <= m.gateDb) line = 'Quiet. Ready for a gesture.';
       else line = 'Listening.';
@@ -380,9 +429,9 @@ export function initFootswitches(app) {
     for (const v of vals) { if (v < lo) lo = v; if (v > hi) hi = v; }
     const mid = (lo + hi) / 2, span = Math.max(14, hi - lo + 4);
     const y = (m) => H / 2 - ((m - mid) / span) * H;
-    cx.strokeStyle = 'rgba(237,228,204,.12)'; cx.lineWidth = 1;
+    cx.strokeStyle = C.traceGrid; cx.lineWidth = 1;
     for (let o = Math.ceil((mid - span / 2) / 12) * 12; o < mid + span / 2; o += 12) { cx.beginPath(); cx.moveTo(0, y(o)); cx.lineTo(W, y(o)); cx.stroke(); }
-    cx.strokeStyle = '#ede4cc'; cx.lineWidth = 2; cx.lineJoin = 'round'; cx.beginPath();
+    cx.strokeStyle = C.traceLine; cx.lineWidth = 2; cx.lineJoin = 'round'; cx.beginPath();
     let pen = false;
     for (const p of trace) {
       if (p.m == null) { pen = false; continue; }
@@ -416,6 +465,6 @@ export function initFootswitches(app) {
   renderInst(); renderBoard(); renderTeach(); bindSettings(); renderLog();
   return {
     audio, logItems, frame, refreshActionLabels,
-    reset() { bindSettings(); renderBoard(); renderTeach(); applyEngine(); armed.checked = !!S.armed; gateAuto.checked = !!S.gateAuto; gateSlider.value = S.gateDb; renderInst(); },
+    reset() { bindSettings(); renderBoard(); renderTeach(); applyEngine(); mine.render(); applyVoicings(); armed.checked = !!S.armed; gateAuto.checked = !!S.gateAuto; gateSlider.value = S.gateDb; renderInst(); },
   };
 }

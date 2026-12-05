@@ -41,11 +41,13 @@ Open an audio or video file (**Open…**, or drop it anywhere on the window), or
 
 **Projects.** Markers, loops, notes and settings are saved for each recording automatically and come back when you open it again. **Save** (Ctrl+S) writes them to a `.chordremote` file you can move or share; opening one finds its recording again (the desktop app looks where it was and beside the project; the browser asks you to pick it).
 
-**Keys.** The defaults follow Transcribe!: Space play/pause, Enter play the selection, Z play while held, ← → skip, Home/End, [ ] beats, Ctrl+[ ] measures, Alt+[ ] sections, Ctrl+1/2/4 speed 100/50/25 %, Ctrl+↑↓ speed, Alt+↑↓ pitch, Ctrl+← → zoom, L loop A–B, Ctrl+L loop on/off, Ctrl+M select measure, F effects. Every key can be changed in Settings, where you can also pick the output device.
+**Keys.** The defaults follow Transcribe!: Space play/pause, Enter play the selection, Z play while held, ← → skip, Home/End, [ ] beats, Ctrl+[ ] measures, Alt+[ ] sections, Ctrl+1/2/4 speed 100/50/25 %, Ctrl+↑↓ speed, Alt+↑↓ pitch, Ctrl+← → zoom, L loop A–B, Ctrl+L loop on/off, Ctrl+M select measure, F effects. As on YouTube, 0 to 9 jump to the start, 10 % … 90 % of the track. Every key can be changed in Settings, where you can also pick the output device.
+
+**Colours.** Settings → Colours has Chord Remote (ink blue, the default), Dark, Akai MPC2000XL (grey case, rubber-grey buttons, green LCD screens with dark pixels, red LEDs), Daylight and High contrast, or Your own: eight colours to pick, with a warning when text or the playhead gets hard to read.
 
 ## Footswitches
 
-The **Footswitches** tab sets up the gestures: input, level and noise gate, what each gesture does, detection settings and teaching your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires.
+The **Footswitches** tab sets up the gestures: input, level and noise gate, what each gesture does, detection settings and your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires.
 
 ### First start
 
@@ -66,7 +68,13 @@ Every gesture can be remapped (or switched off) from the menu under its footswit
 | Diminished | dim triad or dim7 | Loop A–B: start, end, clear |
 | Semitone cluster | two notes a semitone apart, struck together | Next speed (100 → 75 → 50 → 35 → 20 %) |
 
-Other actions to map them to include half speed, back to the start, the next or previous section or measure, and looping the current measure or section.
+Other actions to map them to include half speed, back to the start, the next or previous section or measure, looping the current measure or section, and jumping to a tenth of the track.
+
+### Your voicings
+
+**Add a voicing** opens a keyboard: click the notes you play (or press **Fill from my instrument** and strum it), name it if you like and choose what it does. A voicing is the exact stack of notes from the bass up, so E1 B1 G♯2 (1-5-10) fires for that shape and not for a close E major, another inversion or a different spread of the same chord. It works starting on any note unless you choose **Only these notes**. The editor warns when the shape is an everyday chord you'd play in songs, and a voicing of the same chord as a built-in switch takes over for that exact voicing while the switch still catches the others.
+
+**Jump, then play a note** skips through the track hands-free: play the voicing (or gesture) set to it, then within 2 seconds pluck one note. E is the start, F 10 %, F♯ 20 % and so on up to C♯ for 90 %, the same as frets 0 to 9 on the E string, in any octave; D and D♯ do nothing. The header light blinks while it waits, and a gesture played instead cancels the jump.
 
 ### Playing gestures so they register (and ordinary playing doesn't)
 
@@ -75,7 +83,7 @@ Other actions to map them to include half speed, back to the start, the next or 
 - The bass note matters for sus: F/G triggers, F(add9) (the same four notes with F at the bottom) doesn't, and neither do plain sus2/sus4 triads.
 - Separate play and pause chords are deliberate: a stray "play" while already playing does nothing.
 - Play the semitone cluster above the 5th fret. Low down, the two notes are only a few hertz apart and hard to separate.
-- If one of your voicings is unusual, use **Teach my voicing** under that switch and strum it once. Your version is matched alongside the built-in recogniser.
+- If the way you play one of the switch chords is unusual, use **Teach how I play it** under that switch and strum it once. Your version is matched alongside the built-in recogniser. For a trigger that is one exact voicing, add it under Your voicings instead.
 - The Hearing panel shows what the app thinks you played: chord name, notes, pitch classes and a 3-second pitch trace. If a gesture is recognised but blocked, it says why.
 
 If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant chord with its root or 7th missing *is* a diminished triad, so remap or disable that gesture if it fires on you.
@@ -92,6 +100,8 @@ If you comp jazz voicings, watch the diminished switch: a m7♭5 or dominant cho
 2. **Notes.** A Hann-windowed FFT over at most ~340 ms, restarted just after each pick attack so the click doesn't invent notes; the first look comes 100 ms (bass) or 80 ms (guitar) after the attack. Spectral peaks are interpolated, then a harmonic sieve picks the strongest note that has a real fundamental, removes its partials (keeping any excess above a smooth envelope for other notes) and repeats. A peak below the lowest note found, with its own octave partial present, is added as a quieter bass note, since nothing above can explain it (bright pickups leave the low root's fundamental weak).
 3. **Chords.** Sus is checked on the notes from the bass up (♭7 plus 4th and/or 9th, no 3rd, and a ♭7 that is really the bass's own 7th harmonic doesn't count), once the window can separate a note a whole step below the bass (at most 200 ms). The other chords go through a pitch-class profile correlated against the command chords and 22 ordinary "decoy" chord types (single notes, double stops, triads incl. sus2/sus4, sevenths, pentatonic sets); a command has to beat every decoy by a margin. Either way it has to hold for 100 ms, follow silence, and come from a fresh pluck (two or more new notes after the first 150 ms make the pluck stale). If a confidently tracked pitch moved inside the window (a slide or a melodic step), chord commands are vetoed.
 4. **Glissandos.** YIN pitch tracking on the newest ~32 ms, with octave-slip folding and short-dropout bridging. A gliss has to pass through the pitches in between (no single jump over 2.4 semitones), over confident frames, starting within 0.8 s of its pluck, without stopping on a note for more than 80 ms, and without the energy rising (a newly struck string, as in a strum climbing in thirds).
+5. **Your voicings.** Every picked note has to be found at its interval above the lowest note, and no other note may be clearly present (weak leftovers an octave, a twelfth or two octaves above a voicing note are allowed). A note whose fundamental is weak can be reported an octave high and fake a different voicing, so a match is distrusted when a voicing note has an unexplained spectral peak an octave below it, and low voicings wait until the window can separate notes a whole step apart (at most 250 ms); meanwhile built-in chord gestures hold off on that strum. Then the usual hold, silence and fresh-pluck rules apply. On synthetic audio (20 takes per row, random keys and timbres) the picked voicings fired 100 % of the time on bass and 85–100 % on guitar, other stackings of the same chords fired a voicing once in 250 tries, and a fixed voicing never fired a whole tone away.
+6. **Jump notes.** After the jump gesture, the next pluck's pitch class comes from at least four confident YIN frames in its first 400 ms agreeing on the same note; octave errors don't matter. That read the right note 80 times in 80.
 
 ## Development
 
@@ -103,8 +113,11 @@ node build.js                 # src/ -> app/ (bundled script, patched stretch li
 python3 tools/make-icons.py   # redraw the web app and desktop icons
 node test/run.js --n 10       # synthetic evaluation, bass and guitar (about 2 min per instrument)
 node test/analysis.js         # note, chord and tuning guesses on synthesized chords
+node test/voicings.js --n 20  # your voicings, jump notes and capturing on synthetic bass and guitar (about 3 min)
 python3 test/track_e2e.py     # the track screen in real Chrome: speed and pitch measured on the output, markers,
-                              # loops, projects, spectrum, EQ, mix, export, recording, video sync (see header for media)
+                              # loops, projects, spectrum, EQ, mix, export, recording, video sync, keys, colours
+python3 test/jump_e2e.py      # a voicing picked on the keyboard arms a jump, through a fake microphone
+                              # (node test/make-jump-wav.js e2e/jump.wav first)
 node test/teach.js            # teaching a voicing
 node test/run-wav.js take.wav bass   # run the engine over your own recording (16-bit WAV)
 node test/trace-chord.js bass bassFinger 43,45,50   # frame-by-frame view of one voicing

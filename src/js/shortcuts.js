@@ -19,6 +19,8 @@ const RAW_DEFAULTS = {
   loopAB: 'KeyL', loopToggle: 'Mod+KeyL', selectMeasure: 'Mod+KeyM', selectSection: 'Mod+Shift+KeyM',
   mixLeft: 'Shift+KeyL', mixCentre: 'Shift+KeyC', mixRight: 'Shift+KeyR', mixStereo: 'Shift+KeyS', karaoke: 'Shift+KeyK',
   fx: 'KeyF', open: 'Mod+KeyO', save: 'Mod+KeyS', undo: 'Mod+KeyZ', redo: 'Mod+Shift+KeyZ',
+  // like YouTube: 0 jumps to the start, 1 to 10% ... 9 to 90%
+  jump0: 'Digit0', jump1: 'Digit1', jump2: 'Digit2', jump3: 'Digit3', jump4: 'Digit4', jump5: 'Digit5', jump6: 'Digit6', jump7: 'Digit7', jump8: 'Digit8', jump9: 'Digit9',
 };
 export const DEFAULT_KEYS = Object.fromEntries(Object.entries(RAW_DEFAULTS).map(([k, v]) => [k, v.replace('Mod', MOD)]));
 

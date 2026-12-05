@@ -14,6 +14,7 @@ import { initSpectrum } from './spectrum.js';
 import { flatEq, EQ_FREQS } from './effects.js';
 import { renderAudio, encodeWav } from './audiofile.js';
 import { Recorder } from './record.js';
+import { THEMES, TOKENS, applyTheme, onTheme, baseColours, palette, contrast, validHex } from './theme.js';
 import { fingerprint, autoLoad, autoStore, projectText, parseProject, saveProjectFile } from './project.js';
 
 const app = new Emitter();
@@ -30,6 +31,7 @@ app.analysis = null;
 app.projectPath = null; app.projectHandle = null; app.pendingProject = null;
 app.fxState = { eq: { on: true, gains: flatEq() }, mix: { mode: 'stereo', pan: 0, keepLow: true } };
 const S = app.S, P = app.player, doc = app.doc;
+applyTheme(S); // before anything draws
 P.setVolume(S.volume || 1);
 
 // ------------------------------------------------------------------- toast
@@ -388,24 +390,36 @@ function addMarkerNow(type) {
 }
 
 // what the six footswitches can do
+/** Jump to k tenths of the way through (0 = the start), like YouTube's number keys. */
+function jumpTenth(k) {
+  const d = P.has() ? P.duration() : 0;
+  if (!d) return 'Nothing loaded';
+  const t = (k / 10) * d;
+  P.seek(t); view.reveal(t);
+  return k ? `${k * 10}%` : 'Start';
+}
+app.jumpTenth = jumpTenth;
+
 app.gestureActions = {
   none: { label: () => 'Nothing' },
-  play: { label: () => 'Play', run: () => { P.play(); return 'Playing'; } },
-  pause: { label: () => 'Pause', run: () => { P.pause(); return 'Paused'; } },
-  toggle: { label: () => 'Play / pause', run: () => (P.playing() ? (P.pause(), 'Paused') : (P.play(), 'Playing')) },
-  back: { label: () => `Back ${S.step} s`, run: back },
-  forward: { label: () => `Forward ${S.step} s`, run: forward },
-  loop: { label: () => 'Loop A–B', run: loopStep },
-  speed: { label: () => 'Next speed', run: speedStep },
-  halfSpeed: { label: () => 'Half speed on/off', run: halfSpeed },
-  restart: { label: () => 'To loop start', run: () => { P.seek(P.loop ? P.loop.a : 0); return P.loop ? 'Loop start' : 'Start'; } },
-  prevSection: { label: () => 'Previous section', run: () => jump('S', -1) },
-  nextSection: { label: () => 'Next section', run: () => jump('S', 1) },
-  prevMeasure: { label: () => 'Previous measure', run: () => jump('M', -1) },
-  nextMeasure: { label: () => 'Next measure', run: () => jump('M', 1) },
-  loopMeasure: { label: () => 'Loop this measure', run: () => selectAround('M', true) },
-  loopSection: { label: () => 'Loop this section', run: () => selectAround('S', true) },
+  play: { group: 'Play', label: () => 'Play', run: () => { P.play(); return 'Playing'; } },
+  pause: { group: 'Play', label: () => 'Pause', run: () => { P.pause(); return 'Paused'; } },
+  toggle: { group: 'Play', label: () => 'Play / pause', run: () => (P.playing() ? (P.pause(), 'Paused') : (P.play(), 'Playing')) },
+  speed: { group: 'Play', label: () => 'Next speed', run: speedStep },
+  halfSpeed: { group: 'Play', label: () => 'Half speed on/off', run: halfSpeed },
+  back: { group: 'Move', label: () => `Back ${S.step} s`, run: back },
+  forward: { group: 'Move', label: () => `Forward ${S.step} s`, run: forward },
+  restart: { group: 'Move', label: () => 'To loop start', run: () => { P.seek(P.loop ? P.loop.a : 0); return P.loop ? 'Loop start' : 'Start'; } },
+  prevSection: { group: 'Move', label: () => 'Previous section', run: () => jump('S', -1) },
+  nextSection: { group: 'Move', label: () => 'Next section', run: () => jump('S', 1) },
+  prevMeasure: { group: 'Move', label: () => 'Previous measure', run: () => jump('M', -1) },
+  nextMeasure: { group: 'Move', label: () => 'Next measure', run: () => jump('M', 1) },
+  loop: { group: 'Loop', label: () => 'Loop A–B', run: loopStep },
+  loopMeasure: { group: 'Loop', label: () => 'Loop this measure', run: () => selectAround('M', true) },
+  loopSection: { group: 'Loop', label: () => 'Loop this section', run: () => selectAround('S', true) },
+  jumpNote: { group: 'Jump', label: () => 'Jump, then play a note', run: () => (app.armJump ? app.armJump() : 'Not listening') },
 };
+for (let k = 0; k <= 9; k++) app.gestureActions['jump' + k] = { group: 'Jump', label: () => (k ? `Jump to ${k * 10}%` : 'Jump to the start'), run: () => jumpTenth(k) };
 
 // keyboard commands
 const say = (r) => { if (r) app.toast(r, 'keyboard'); };
@@ -453,7 +467,8 @@ const commands = {
   undo: { label: 'Undo marker or note change', run: () => { if (doc.undo()) app.toast('Undone', ''); } },
   redo: { label: 'Redo', run: () => { if (doc.redo()) app.toast('Redone', ''); } },
 };
-const ORDER = ['toggle', 'playHeld', 'playSelection', 'back', 'forward', 'toStart', 'toEnd', 'markS', 'markM', 'markB', 'addText',
+for (let k = 0; k <= 9; k++) commands['jump' + k] = { label: k ? `Jump to ${k * 10}%` : 'Jump to the start (0%)', run: () => { if (need()) say(jumpTenth(k)); } };
+const ORDER = ['toggle', 'playHeld', 'playSelection', 'back', 'forward', 'toStart', 'toEnd', 'jump0', 'jump1', 'jump2', 'jump3', 'jump4', 'jump5', 'jump6', 'jump7', 'jump8', 'jump9', 'markS', 'markM', 'markB', 'addText',
   'prevBeat', 'nextBeat', 'prevMeasure', 'nextMeasure', 'prevSection', 'nextSection', 'selectMeasure', 'selectSection', 'loopAB', 'loopToggle',
   'speed100', 'speed50', 'speed25', 'speedUp', 'speedDown', 'pitchUp', 'pitchDown', 'mixLeft', 'mixCentre', 'mixRight', 'mixStereo', 'karaoke', 'zoomIn', 'zoomOut', 'zoomFit', 'fx', 'open', 'save', 'undo', 'redo'];
 const keys = new Shortcuts(app, commands, ORDER);
@@ -697,6 +712,49 @@ $('#gotoPedals').addEventListener('click', () => setTab('pedals'));
 
 // -------------------------------------------------------------- settings
 const drawer = $('#drawer'), scrim = $('#scrim');
+// ------------------------------------------------------------ colours
+function renderThemes() {
+  const box = $('#themes');
+  const chip = (id, label, note, c) => `<button type="button" role="radio" data-theme="${id}" aria-checked="${S.theme === id}">
+      <span class="dots" aria-hidden="true">${[c.bg, c.deep, c.field, c.fieldInk, c.accent].map((x) => `<i style="background:${x}"></i>`).join('')}</span>
+      <b>${esc(label)}</b><small>${esc(note)}</small></button>`;
+  const own = S.customTheme || baseColours(S);
+  box.innerHTML = THEMES.map((t) => chip(t.id, t.label, t.note, t.c)).join('') + chip('custom', 'Your own', 'Pick each colour below', own);
+  box.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.theme;
+    if (id === 'custom' && !S.customTheme) S.customTheme = Object.fromEntries(TOKENS.map(([k]) => [k, baseColours(S)[k]]));
+    S.theme = id; app.save(); applyTheme(S); renderThemes();
+  }));
+  const custom = S.theme === 'custom';
+  $('#themeCustom').hidden = !custom;
+  if (custom) renderCustom();
+}
+function renderCustom() {
+  const c = baseColours(S);
+  $('#tcGrid').innerHTML = TOKENS.map(([k, label]) => `<label><input type="color" data-k="${k}" value="${c[k]}"><span>${esc(label)}</span></label>`).join('');
+  $('#tcGrid').querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => {
+    if (!validHex(inp.value)) return;
+    S.customTheme = Object.assign({}, S.customTheme, { [inp.dataset.k]: inp.value });
+    applyTheme(S); saveSoon(); checkContrast();
+    const dots = $('#themes [data-theme=custom] .dots');
+    if (dots) dots.innerHTML = ['bg', 'deep', 'field', 'fieldInk', 'accent'].map((x) => `<i style="background:${S.customTheme[x]}"></i>`).join('');
+  }));
+  $('#tcGrid').querySelectorAll('input').forEach((inp) => inp.addEventListener('change', () => app.save())); // picker closed: keep it now
+  checkContrast();
+}
+const saveSoon = debounce(() => app.save(), 400);
+function checkContrast() {
+  const p = palette(baseColours(S)), bad = [];
+  const need = (a, b, min, what) => { const r = contrast(a, b); if (r < min) bad.push(`${what} (${r.toFixed(1)}:1)`); };
+  need(p.ink, p.bg, 4.5, 'text on the panels');
+  need(p.ink, p.deep, 4.5, 'text on the buttons');
+  need(p.fieldInk, p.field, 4.5, 'drawing on the screens');
+  need(p.accent, p.field, 3, 'the playhead on the screens');
+  $('#tcWarn').textContent = bad.length ? `Hard to read: ${bad.join(', ')}. Aim for 4.5:1 or more.` : '';
+}
+renderThemes();
+onTheme(() => { view.dirty = true; overview.invalidate(); });
+
 async function fillOutputs() {
   const sel = $('#outDev');
   let outs = [];
@@ -727,7 +785,7 @@ function bindSettings() {
 }
 $('#keysReset').addEventListener('click', () => keys.reset());
 $('#reset').addEventListener('click', () => {
-  const keep = ['learned', 'lastUrl', 'deviceId', 'channel', 'instrument', 'noiseRefDb', 'keymap', 'tab', 'outputDevice', 'recordDevice'];
+  const keep = ['learned', 'lastUrl', 'deviceId', 'channel', 'instrument', 'noiseRefDb', 'keymap', 'tab', 'outputDevice', 'recordDevice', 'theme', 'customTheme', 'voicings'];
   const fresh = defaultsKeeping(S, keep);
   for (const k of Object.keys(S)) delete S[k];
   Object.assign(S, fresh); app.save();

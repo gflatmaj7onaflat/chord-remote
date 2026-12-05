@@ -1,5 +1,6 @@
 // The spectrum pane under the waveform: pitch strength over a piano keyboard, guessed notes and
 // chord names for the selection (or around the playhead), and the whole-track piano roll.
+import { C, onTheme } from './theme.js';
 import { $, clamp, PC } from './util.js';
 import { spectrum, findPeaks, guessNotes, guessChords, mtof, detectTuning } from './analysis.js';
 import { RefTone } from './tone.js';
@@ -79,6 +80,7 @@ export function initSpectrum(app) {
     return x < L.cx[LO] ? LO : HI;
   }
 
+  onTheme(() => draw());
   function draw() {
     const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
     if (!W || !H) return;
@@ -102,21 +104,21 @@ export function initSpectrum(app) {
         cx.lineTo(x, gy - 2 - ((db + 60) / 60) * (gy - top - 4));
       }
       cx.lineTo(W, gy); cx.closePath();
-      cx.fillStyle = 'rgba(237,228,204,.16)'; cx.fill();
-      cx.strokeStyle = 'rgba(237,228,204,.85)'; cx.lineWidth = 1.2; cx.stroke();
+      cx.fillStyle = C.specFill; cx.fill();
+      cx.strokeStyle = C.specLine; cx.lineWidth = 1.2; cx.stroke();
     }
     // keys
     const on = new Set(result ? result.notes.map((n) => n.midi + P.semis) : []);
     for (const m of L.whites) {
       const x = L.cx[m] - L.ww / 2;
-      cx.fillStyle = on.has(m) ? '#ffb3ad' : m === hoverKey ? '#fffaf0' : '#ede4cc';
+      cx.fillStyle = on.has(m) ? C.keyWOn : m === hoverKey ? C.keyWHover : C.keyW;
       cx.fillRect(Math.round(x) + 0.5, gy, Math.max(1, Math.round(L.ww) - 1), KH);
-      if (m % 12 === 0 && L.ww > 9) { cx.fillStyle = '#56607a'; cx.font = `600 ${L.ww > 16 ? 10 : 8}px "Archivo", sans-serif`; cx.textAlign = 'center'; cx.fillText(nm(m + tr()).replace('♭', 'b'), L.cx[m], gy + KH - 5); }
+      if (m % 12 === 0 && L.ww > 9) { cx.fillStyle = C.keyLabel; cx.font = `600 ${L.ww > 16 ? 10 : 8}px "Archivo", sans-serif`; cx.textAlign = 'center'; cx.fillText(nm(m + tr()).replace('♭', 'b'), L.cx[m], gy + KH - 5); }
     }
     for (let m = LO; m <= HI; m++) {
       if (!isBlack(m)) continue;
       const bw = L.ww * 0.62;
-      cx.fillStyle = on.has(m) ? '#ff4b3e' : m === hoverKey ? '#3a456a' : '#15213f';
+      cx.fillStyle = on.has(m) ? C.keyBOn : m === hoverKey ? C.keyBHover : C.keyB;
       cx.fillRect(L.cx[m] - bw / 2, gy, bw, KH * 0.6);
     }
     // guessed notes: a red dot on the key and its name above
@@ -124,8 +126,8 @@ export function initSpectrum(app) {
     for (const m of on) {
       if (m < LO || m > HI) continue;
       const y = isBlack(m) ? gy + KH * 0.6 - 9 : gy + KH - 20;
-      cx.fillStyle = '#ff4b3e'; cx.beginPath(); cx.arc(L.cx[m], y, Math.min(5, L.ww * 0.3), 0, 7); cx.fill();
-      cx.fillStyle = '#ede4cc'; cx.fillText(spelled(m + tr()), L.cx[m], gy - 6);
+      cx.fillStyle = C.dot; cx.beginPath(); cx.arc(L.cx[m], y, Math.min(5, L.ww * 0.3), 0, 7); cx.fill();
+      cx.fillStyle = C.noteName; cx.fillText(spelled(m + tr()), L.cx[m], gy - 6);
     }
     cx.textAlign = 'left';
   }

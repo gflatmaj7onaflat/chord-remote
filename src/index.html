@@ -9,6 +9,8 @@
 <meta name="theme-color" content="#1d2c52">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="app.css">
+<script>/* the colour scheme before the first paint (js/theme.js keeps this copy up to date) */
+try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'), st = document.documentElement.style; if (v) for (var k in v) { if (k === 'scheme') st.colorScheme = v[k]; else st.setProperty(k, v[k]); } } catch (e) {}</script>
 </head>
 <body>
 <header class="top">
@@ -195,6 +197,15 @@
   </div>
   <div class="board" id="board" aria-label="Gesture switches"></div>
 
+  <section class="mine" aria-labelledby="mineHead">
+    <div class="mine-head">
+      <h3 id="mineHead">Your voicings</h3>
+      <p>Each fires when you play exactly its notes from the bass up: the same intervals and spacing, so another inversion or spread of the same chord doesn’t count. A voicing of the same chord as a switch above takes over for that exact voicing.</p>
+      <p>Set one to <b>Jump, then play a note</b> to skip through the track: right after it, pluck E for the start, F for 10%, F♯ for 20% and so on up to C♯ for 90% (frets 0 to 9 on the E string, any octave).</p>
+    </div>
+    <div class="board mine-list" id="mineList" aria-label="Your voicings"></div>
+  </section>
+
   <div class="pedal-cols">
     <section class="panel">
       <h3>Input</h3>
@@ -247,12 +258,35 @@
     <section class="panel">
       <h3>Taught chords</h3>
       <div id="taught"></div>
-      <small class="dim">Teach records your own voicing of a chord gesture. It's matched alongside the built-in recogniser.</small>
+      <small class="dim">Teach records how you play a switch’s chord. It’s matched alongside the built-in recogniser. For a trigger that is one exact voicing, add it under Your voicings.</small>
       <h3 class="gap">Recent gestures</h3>
       <ol class="log" id="log"></ol>
     </section>
   </div>
 </main>
+
+<dialog class="vdlg" id="vdlg" aria-labelledby="vdlgTitle">
+  <div class="vdlg-in">
+    <div class="vdlg-head"><h3 id="vdlgTitle">New voicing</h3><button type="button" data-close>Cancel</button></div>
+    <p class="dim">Click the keys you play, or press Fill from my instrument and strum it. Its lowest note is the bass.</p>
+    <div class="pkeys" id="vKeys" role="group" aria-label="Notes of the voicing"></div>
+    <div class="vsel"><b id="vNotes">No notes yet</b><span id="vShape"></span></div>
+    <div class="vrow">
+      <button type="button" id="vHear">Hear it</button>
+      <button type="button" id="vCapture">Fill from my instrument</button>
+      <button type="button" id="vClear">Clear</button>
+      <div class="seg" role="radiogroup" aria-label="Where it counts" id="vMode">
+        <button type="button" role="radio" data-fixed="0">In any key</button><button type="button" role="radio" data-fixed="1">Only these notes</button>
+      </div>
+    </div>
+    <div class="vrow">
+      <label class="lab">Name<input type="text" id="vName" maxlength="40" spellcheck="false"></label>
+      <label class="lab">Does<select id="vAction"></select></label>
+    </div>
+    <p class="vwarn" id="vWarn" aria-live="polite"></p>
+    <div class="vdlg-foot"><button type="button" data-close>Cancel</button><button type="button" class="primary" id="vSave">Save voicing</button></div>
+  </div>
+</dialog>
 
 <div class="toast" id="toast" role="status" aria-live="polite"><b></b><span></span></div>
 <div class="pop" id="pop" hidden></div>
@@ -260,6 +294,12 @@
 <div class="scrim" id="scrim" hidden></div>
 <aside class="drawer" id="drawer" aria-label="Settings" aria-hidden="true">
   <div class="drawer-head"><h2>Settings</h2><button type="button" id="closeSettings">Close</button></div>
+  <h3>Colours</h3>
+  <div class="themes" id="themes" role="radiogroup" aria-label="Colour scheme"></div>
+  <div class="theme-custom" id="themeCustom" hidden>
+    <div class="tc-grid" id="tcGrid"></div>
+    <p class="dim" id="tcWarn" aria-live="polite"></p>
+  </div>
   <h3>Playback</h3>
   <label class="field"><span>Skip step <output id="o-step"></output></span><input type="range" id="step" min="1" max="30" step="1">
     <small>How far Back and Forward jump.</small></label>

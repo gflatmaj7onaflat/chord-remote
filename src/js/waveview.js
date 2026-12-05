@@ -2,14 +2,9 @@
 // navigation bar above it. Drawing is split in two canvases: everything static on `base` (redrawn
 // only when something changes), the moving playhead on `over` (every frame).
 import { Emitter, clamp, fmt } from './util.js';
+import { C } from './theme.js'; // colours come from the colour scheme
 
 const TOP = 26, RULER = 20, TEXT = 30;
-const C = {
-  bg: '#111a33', lane: '#0d1530', mid: 'rgba(237,228,204,.10)', wave: '#cfc6ae', halo: 'rgba(10,16,36,.85)',
-  beat: 'rgba(237,228,204,.30)', beatX: 'rgba(237,228,204,.6)', bar: '#ede4cc', sec: '#ff4b3e',
-  sel: 'rgba(237,228,204,.11)', selEdge: 'rgba(237,228,204,.7)', loop: 'rgba(255,75,62,.16)', loopEdge: '#ff4b3e',
-  ruler: '#15213f', rulerText: '#b3ad99', text: '#ede4cc', zone: '#15213f', textZone: '#131d39',
-};
 const FONT = '"Archivo", "Arial Narrow", sans-serif';
 
 function fitCanvas(cv) {
@@ -131,8 +126,8 @@ export class WaveView extends Emitter {
 
   drawRoll(cx, W, y0, y1) {
     const app = this.app, roll = app.roll;
-    cx.fillStyle = '#0c1430'; cx.fillRect(0, y0, W, y1 - y0);
-    cx.fillStyle = 'rgba(0,0,0,.5)'; cx.fillRect(0, y0, W, 1);
+    cx.fillStyle = C.roll; cx.fillRect(0, y0, W, y1 - y0);
+    cx.fillStyle = C.rollEdge; cx.fillRect(0, y0, W, 1);
     cx.font = `600 11px ${FONT}`; cx.textBaseline = 'middle';
     if (!roll) {
       const p = app.rollProgress ? app.rollProgress() : null;
@@ -147,8 +142,8 @@ export class WaveView extends Emitter {
     const yOf = (m) => y1 - (m - roll.lo + 1) * rh;
     for (let m = roll.lo; m <= roll.hi; m++) {
       const pc = (((m + shift) % 12) + 12) % 12;
-      if ([1, 3, 6, 8, 10].includes(pc)) { cx.fillStyle = 'rgba(0,0,0,.22)'; cx.fillRect(0, yOf(m), W, rh); }
-      if (pc === 0) { cx.fillStyle = 'rgba(237,228,204,.12)'; cx.fillRect(0, Math.round(yOf(m) + rh), W, 1); }
+      if ([1, 3, 6, 8, 10].includes(pc)) { cx.fillStyle = C.rollBlack; cx.fillRect(0, yOf(m), W, rh); }
+      if (pc === 0) { cx.fillStyle = C.rollOctave; cx.fillRect(0, Math.round(yOf(m) + rh), W, 1); }
     }
     const t0 = this.t0, t1 = t0 + this.visible, hop = roll.hop;
     const i0 = Math.max(0, Math.floor((t0 - roll.offset) / hop) - 1), i1 = Math.min(roll.frames.length, Math.ceil((t1 - roll.offset) / hop) + 1);
@@ -159,7 +154,7 @@ export class WaveView extends Emitter {
       const x = this.x(roll.offset + i * hop - hop / 2);
       for (const [m, st] of f) {
         if (m < roll.lo || m > roll.hi) continue;
-        cx.fillStyle = `rgba(237,228,204,${(0.25 + 0.75 * st).toFixed(2)})`;
+        cx.fillStyle = C.rollNote(0.25 + 0.75 * st);
         cx.fillRect(x, yOf(m) + 0.5, w, Math.max(1, rh - 1));
       }
     }
@@ -198,7 +193,7 @@ export class WaveView extends Emitter {
     for (const ln of lanes) {
       const mid = (ln.y0 + ln.y1) / 2, half = (ln.y1 - ln.y0) / 2 - 3;
       cx.fillStyle = C.mid; cx.fillRect(0, Math.round(mid), W, 1);
-      if (this.stereo && ln.ch === 1) { cx.fillStyle = 'rgba(0,0,0,.35)'; cx.fillRect(0, Math.round(ln.y0), W, 1); }
+      if (this.stereo && ln.ch === 1) { cx.fillStyle = C.stereoLine; cx.fillRect(0, Math.round(ln.y0), W, 1); }
       if (this.peaks) this.drawPeaks(cx, W, ln.ch, mid, half);
       if (ln.label) { cx.fillStyle = C.rulerText; cx.font = `600 11px ${FONT}`; cx.fillText(ln.label, 6, ln.y0 + 14); }
     }
@@ -242,14 +237,14 @@ export class WaveView extends Emitter {
       cx.font = `700 12px ${FONT}`;
       const w = cx.measureText(label).width + 12;
       cx.fillStyle = C.sec; cx.fillRect(x - 1, 3, w, TOP - 6);
-      cx.fillStyle = '#15213f'; cx.fillText(label, x + 5, TOP / 2 + 1);
+      cx.fillStyle = C.chipText; cx.fillText(label, x + 5, TOP / 2 + 1);
       lastLabelX = x + w;
     }
     // pending loop start (from the Loop A-B gesture or key)
     if (this.pendingA != null && this.pendingA >= t0 && this.pendingA <= t1) {
       const x = Math.round(this.x(this.pendingA));
       cx.fillStyle = C.loopEdge; cx.fillRect(x - 1, laneTop, 2, laneBot - laneTop);
-      cx.fillRect(x - 1, laneTop, 14, 12); cx.fillStyle = '#15213f'; cx.font = `700 10px ${FONT}`; cx.fillText('A', x + 2, laneTop + 6.5);
+      cx.fillRect(x - 1, laneTop, 14, 12); cx.fillStyle = C.chipText; cx.font = `700 10px ${FONT}`; cx.fillText('A', x + 2, laneTop + 6.5);
     }
 
     // ruler
@@ -262,7 +257,7 @@ export class WaveView extends Emitter {
       cx.fillText(step < 1 ? fmt(t, true).replace(/0$/, '') : fmt(t), x + 4, y + RULER / 2 + 1);
     }
     const minor = step / 5;
-    cx.fillStyle = 'rgba(179,173,153,.5)';
+    cx.fillStyle = C.rulerMinor;
     for (let t = Math.ceil(t0 / minor) * minor; t <= t1; t += minor) { const x = Math.round(this.x(t)); cx.fillRect(x, y, 1, 2); }
   }
 
@@ -302,7 +297,7 @@ export class WaveView extends Emitter {
     if (!this.duration || !this.app.player.has()) return;
     const x = Math.round(this.x(t));
     if (x < -2 || x > W + 2) return;
-    cx.fillStyle = C.sec;
+    cx.fillStyle = C.playhead;
     cx.fillRect(x - 1, TOP, 2, H - TOP - TEXT);
     cx.beginPath(); cx.moveTo(x - 6, TOP); cx.lineTo(x + 6, TOP); cx.lineTo(x, TOP + 7); cx.fill();
     const yb = H - TEXT;
@@ -452,10 +447,10 @@ export class Overview {
   frame(t) {
     const { cx, W, H } = fitCanvas(this.cv);
     const v = this.view, d = v.duration;
-    cx.fillStyle = '#15213f'; cx.fillRect(0, 0, W, H);
+    cx.fillStyle = C.ovBg; cx.fillRect(0, 0, W, H);
     if (!d) return;
     // peaks, cached as an image
-    if (!this.cache || this.cache.w !== W || this.cache.peaks !== v.peaks) {
+    if (!this.cache || this.cache.w !== W || this.cache.peaks !== v.peaks || this.cache.colour !== C.ovPeak) {
       const off = document.createElement('canvas'); const dpr = window.devicePixelRatio || 1;
       off.width = Math.round(W * dpr); off.height = Math.round(H * dpr);
       const oc = off.getContext('2d'); oc.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -463,7 +458,7 @@ export class Overview {
         const lv = v.peaks.levels; let L = lv[lv.length - 1];
         for (const l of lv) if (l.n >= W * 2) L = l;
         const per = L.n / W, mid = H / 2, g = (H / 2 - 3) * v.norm;
-        oc.fillStyle = 'rgba(237,228,204,.55)';
+        oc.fillStyle = C.ovPeak;
         for (let x = 0; x < W; x++) {
           const i0 = Math.floor(x * per), i1 = Math.max(i0 + 1, Math.floor((x + 1) * per));
           let hi = 0;
@@ -471,18 +466,18 @@ export class Overview {
           oc.fillRect(x, mid - hi * g, 1, Math.max(1, 2 * hi * g));
         }
       } else {
-        oc.fillStyle = 'rgba(237,228,204,.12)'; oc.fillRect(0, H / 2 - 1, W, 2);
+        oc.fillStyle = C.ovMid; oc.fillRect(0, H / 2 - 1, W, 2);
       }
-      this.cache = { w: W, img: off, peaks: v.peaks };
+      this.cache = { w: W, img: off, peaks: v.peaks, colour: C.ovPeak };
     }
     cx.drawImage(this.cache.img, 0, 0, W, H);
     const X = (s) => (s / d) * W;
-    if (v.sel) { cx.fillStyle = this.app.loopOn && this.app.player.loop ? 'rgba(255,75,62,.35)' : 'rgba(237,228,204,.22)'; cx.fillRect(X(v.sel.a), 0, Math.max(2, X(v.sel.b) - X(v.sel.a)), H); }
-    cx.fillStyle = '#ff4b3e';
+    if (v.sel) { cx.fillStyle = this.app.loopOn && this.app.player.loop ? C.ovLoop : C.ovSel; cx.fillRect(X(v.sel.a), 0, Math.max(2, X(v.sel.b) - X(v.sel.a)), H); }
+    cx.fillStyle = C.sec;
     for (const m of this.app.doc.markers) if (m.type === 'S') cx.fillRect(Math.round(X(m.t)), 0, 2, H);
     // visible window
     const x0 = X(v.t0), w = Math.max(4, X(v.visible));
-    cx.strokeStyle = '#ede4cc'; cx.lineWidth = 1.5; cx.strokeRect(x0 + 0.75, 0.75, Math.min(w, W - x0) - 1.5, H - 1.5);
-    if (this.app.player.has()) { cx.fillStyle = '#ff4b3e'; cx.fillRect(Math.round(X(t)) - 1, 0, 2, H); }
+    cx.strokeStyle = C.ovView; cx.lineWidth = 1.5; cx.strokeRect(x0 + 0.75, 0.75, Math.min(w, W - x0) - 1.5, H - 1.5);
+    if (this.app.player.has()) { cx.fillStyle = C.playhead; cx.fillRect(Math.round(X(t)) - 1, 0, 2, H); }
   }
 }
