@@ -74,7 +74,7 @@ async def main():
 
             print('fold-away descriptions')
             heads = await page.evaluate("() => [...document.querySelectorAll('[data-desc-head]')].map((h) => h.dataset.descHead).join(',')")
-            check(heads == 'empty,fx,pedals,mine,tuner,hearing,detect,taught,vdlg,s-play,s-stems,s-keys', 'every heading with a description has a triangle', heads)
+            check(heads == 'empty,fx,licc,pedals,mine,tuner,hearing,detect,taught,vdlg,s-play,s-stems,s-pedals,s-keys', 'every heading with a description has a triangle', heads)
             hidden = await page.evaluate("() => [...document.querySelectorAll('[data-desc]')].filter((d) => !d.classList.contains('warn')).every((d) => getComputedStyle(d).display === 'none')")
             check(hidden, 'every description starts folded')
             btn = '[data-desc-head=detect] .disc'

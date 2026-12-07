@@ -147,21 +147,26 @@ ipcMain.handle('project:media', async (e, projectPath) => {
   return { missing: true };
 });
 
-// exported audio goes where the user picks; recordings are kept in Music/Chord Feature recordings
+// a lick's recording, from the path it was opened from: audio and video files only
+ipcMain.handle('media:read', async (e, mediaPath) => {
+  if (!fromApp(e) || typeof mediaPath !== 'string' || !path.isAbsolute(mediaPath)) return null;
+  const type = MEDIA_TYPES[path.extname(mediaPath).toLowerCase()];
+  if (!type) return null;
+  try {
+    const st = await fs.promises.stat(mediaPath);
+    if (!st.isFile() || st.size > 2e9) return null;
+    const bytes = await fs.promises.readFile(mediaPath);
+    return { name: path.basename(mediaPath), path: mediaPath, type, bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length) };
+  } catch (err) { return { missing: true }; }
+});
+
+// exported audio goes where the user picks
 ipcMain.handle('audio:save', async (e, bytes, opts) => {
   if (!fromApp(e) || !(bytes instanceof Uint8Array) || bytes.length > 2e9) return null;
   const name = String((opts && opts.name) || 'Chord Feature.wav').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150);
-  let target;
-  if (opts && opts.auto) {
-    const dir = path.join(app.getPath('music'), 'Chord Feature recordings');
-    await fs.promises.mkdir(dir, { recursive: true });
-    target = path.join(dir, name);
-    for (let i = 2; fs.existsSync(target); i++) target = path.join(dir, name.replace(/(\.wav)?$/i, ` (${i}).wav`));
-  } else {
-    const r = await dialog.showSaveDialog(win, { title: 'Export audio', defaultPath: path.join(app.getPath('music'), name), filters: [{ name: 'WAV audio', extensions: ['wav'] }] });
-    if (r.canceled || !r.filePath) return null;
-    target = /\.wav$/i.test(r.filePath) ? r.filePath : r.filePath + '.wav';
-  }
+  const r = await dialog.showSaveDialog(win, { title: 'Export audio', defaultPath: path.join(app.getPath('music'), name), filters: [{ name: 'WAV audio', extensions: ['wav'] }] });
+  if (r.canceled || !r.filePath) return null;
+  const target = /\.wav$/i.test(r.filePath) ? r.filePath : r.filePath + '.wav';
   await fs.promises.writeFile(target, bytes);
   return { path: target };
 });

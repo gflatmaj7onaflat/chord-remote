@@ -13,12 +13,13 @@ import { initFootswitches } from './footswitches.js';
 import { initSpectrum } from './spectrum.js';
 import { flatEq, EQ_FREQS } from './effects.js';
 import { renderAudio, encodeWav, decode44 } from './audiofile.js';
-import { Recorder } from './record.js';
 import { THEMES, TOKENS, applyTheme, onTheme, baseColours, palette, contrast, validHex } from './theme.js';
 import { fingerprint, autoLoad, autoStore, projectText, parseProject, saveProjectFile } from './project.js';
 import { initStems, stemGains, STEMS } from './stems.js';
 import * as stemStore from './stemstore.js';
 import { initDisclosures } from './disclose.js';
+import { initLicks } from './licks.js';
+import { initPedals } from './pedals.js';
 
 const app = new Emitter();
 app.S = loadSettings();
@@ -61,8 +62,9 @@ function showEmpty(kind, a, b) {
   else if (kind === 'loading') empty.innerHTML = `<h1>Opening ${esc(a)}…</h1><p>Reading the audio and drawing the waveform.</p>`;
   else if (kind === 'error') empty.innerHTML = `<h1>${esc(a)}</h1><p>${b}</p><div class="empty-actions"><label class="btn primary" for="file">Open a file</label><span>or paste a YouTube link above.</span></div>`;
   else if (kind === 'locate') empty.innerHTML = `<h1>Find ${esc(a)}</h1><p>The project ${esc(b)} works on this recording, but it can’t be opened from where the project says it is. Open it and the markers, loops and notes come back.</p><div class="empty-actions"><label class="btn primary" for="file">Locate ${esc(a)}</label><button type="button" id="cancelLocate">Cancel</button></div>`;
+  else if (kind === 'lick') empty.innerHTML = `<h1>Find ${esc(a)}</h1><p>The lick ${esc(b)} is in this recording, but it can’t be opened from here. Open it and the lick comes up looped.</p><div class="empty-actions"><label class="btn primary" for="file">Locate ${esc(a)}</label><button type="button" id="cancelLocate">Cancel</button></div>`;
   const g = $('#gotoPedals'); if (g) g.onclick = () => setTab('pedals');
-  const c = $('#cancelLocate'); if (c) c.onclick = () => { app.pendingProject = null; showEmpty('welcome'); };
+  const c = $('#cancelLocate'); if (c) c.onclick = () => { app.pendingProject = null; app.pendingLick = null; showEmpty('welcome'); };
 }
 function hideEmpty() { empty.hidden = true; }
 
@@ -112,6 +114,7 @@ function closeMedia() {
   overview.invalidate();
   doc.load(null);
   updateTitle();
+  app.emit('media');
 }
 
 async function openFile(file, opts) {
@@ -173,6 +176,7 @@ async function openFile(file, opts) {
   restoreState(file.name);
   updateTitle();
   app.stems.onOpen();
+  app.emit('media');
 }
 
 const FILE_HELP = 'YouTube refuses to play inside pages opened straight from disk. Use the desktop app, or run <code>./serve.sh</code> in the app’s folder and open <code>http://localhost:8000/app/</code>.';
@@ -216,6 +220,7 @@ async function openYouTube(text) {
   restoreState();
   updateTitle();
   app.stems.onOpen();
+  app.emit('media');
 }
 
 // ------------------------------------------------------- per-recording state
@@ -257,10 +262,41 @@ function restoreState(name) {
 }
 function applyPendingView() {
   const st = pendingView; pendingView = null;
-  if (!st) return;
-  if (st.view && st.view.pps) { view.pps = st.view.pps; view.t0 = st.view.t0 || 0; view.clampView(); view.dirty = true; view.renderTexts(); }
-  if (st.selection && st.selection.b > st.selection.a) { view.setSelection(st.selection, true); applyLoop(); }
-  if (st.position != null && P.has()) P.seek(st.position);
+  if (st) {
+    if (st.view && st.view.pps) { view.pps = st.view.pps; view.t0 = st.view.t0 || 0; view.clampView(); view.dirty = true; view.renderTexts(); }
+    if (st.selection && st.selection.b > st.selection.a) { view.setSelection(st.selection, true); applyLoop(); }
+    if (st.position != null && P.has()) P.seek(st.position);
+  }
+  // a lick opened from Licc comes up looped once its recording is open
+  const l = app.pendingLick;
+  if (l) { app.pendingLick = null; if (app.media && fingerprint(app.media) === fingerprint(l.media)) applyLick(l); }
+}
+
+// --------------------------------------------------------------- licks
+function mediaSnap() {
+  const m = app.media;
+  if (!m) return null;
+  return m.kind === 'youtube' ? { kind: 'youtube', id: m.id, url: m.url, name: m.name }
+    : { kind: 'file', name: m.name, size: m.size, path: m.path || undefined, duration: +view.duration.toFixed(3) };
+}
+function applyLick(l) {
+  app.setSelection({ a: l.a, b: l.b });
+  app.loopOn = true; applyLoop();
+  P.seek(l.a); view.reveal(l.a);
+  app.toast('Lick', l.name);
+}
+async function openLick(l) {
+  if (app.media && fingerprint(app.media) === fingerprint(l.media)) { applyLick(l); return; }
+  setTab('track');
+  app.pendingLick = l;
+  if (l.media.kind === 'youtube') { await openYouTube(l.media.url || 'https://youtu.be/' + l.media.id); return; }
+  if (l.media.path && app.desktop && app.desktop.readMedia) {
+    const r = await app.desktop.readMedia(l.media.path);
+    if (r && r.bytes) { await openFile(new File([r.bytes], r.name, { type: r.type || '' }), { path: r.path }); return; }
+  }
+  closeMedia();
+  app.pendingLick = l;
+  showEmpty('lick', l.media.name || 'the recording', l.name);
 }
 doc.on('change', (why) => { if (why !== 'load' && why !== 'drag') schedulePersist(); });
 P.on('fx', () => { schedulePersist(); renderToolbar(); });
@@ -302,9 +338,10 @@ function applyLoop() {
   view.dirty = true;
   renderToolbar();
 }
-app.setSelection = (sel) => { view.pendingA = null; view.setSelection(sel, true); applyLoop(); schedulePersist(); };
+app.setSelection = (sel) => { view.pendingA = null; view.setSelection(sel, true); applyLoop(); schedulePersist(); app.emit('selection'); };
 view.on('selection', (sel, final) => {
   applyLoop();
+  app.emit('selection');
   if (final && sel && P.has()) {
     const t = P.time();
     if (!P.playing() || t < sel.a || t > sel.b) P.seek(sel.a);
@@ -426,6 +463,10 @@ app.gestureActions = {
   loopMeasure: { group: 'Loop', label: () => 'Loop this measure', run: () => selectAround('M', true) },
   loopSection: { group: 'Loop', label: () => 'Loop this section', run: () => selectAround('S', true) },
   jumpNote: { group: 'Jump', label: () => 'Jump, then play a note', run: () => (app.armJump ? app.armJump() : 'Not listening') },
+  markB: { group: 'Mark', label: () => 'Beat marker here', run: () => { if (!P.has()) return 'Open a recording first'; addMarkerNow('B'); return 'Beat marker'; } },
+  addLick: { group: 'Mark', label: () => 'Add the loop to Licc', run: () => app.licks.addLick()[0] },
+  tunerPedal: { group: 'Pedals', label: () => 'Tuner pedal out / away', run: () => app.pedals.toggleTuner() },
+  looperPedal: { group: 'Pedals', label: () => 'Looper out / away', run: () => app.pedals.toggleLooper() },
 };
 for (let k = 0; k <= 9; k++) app.gestureActions['jump' + k] = { group: 'Jump', label: () => (k ? `Jump to ${k * 10}%` : 'Jump to the start'), run: () => jumpTenth(k) };
 // stems: mute or solo one, or back to everything
@@ -477,6 +518,10 @@ const commands = {
   mixStereo: { label: 'Mix: back to stereo', run: () => setMix('stereo') },
   karaoke: { label: 'Karaoke (cancel the centre) on/off', run: () => setMix(app.fxState.mix.mode === 'karaoke' ? 'stereo' : 'karaoke') },
   fx: { label: 'Effects panel', run: () => fx.toggle() },
+  licc: { label: 'Licc (the lick library)', run: () => app.licks.toggle() },
+  addLick: { label: 'Add the loop to Licc', run: () => app.toast(...app.licks.addLick()) },
+  tunerPedal: { label: 'Tuner pedal out / away', run: () => app.pedals.toggleTuner() },
+  looperPedal: { label: 'Looper out / away (Space is its footswitch while it’s out)', run: () => app.pedals.toggleLooper() },
   open: { label: 'Open a file or project', run: () => $('#file').click() },
   save: { label: 'Save project', run: () => saveProject(false) },
   undo: { label: 'Undo marker or note change', run: () => { if (doc.undo()) app.toast('Undone', ''); } },
@@ -493,7 +538,7 @@ commands.stemsPage = { label: 'Stems page of the effects panel', run: () => fx.t
 const ORDER = ['toggle', 'playHeld', 'playSelection', 'back', 'forward', 'toStart', 'toEnd', 'jump0', 'jump1', 'jump2', 'jump3', 'jump4', 'jump5', 'jump6', 'jump7', 'jump8', 'jump9', 'markS', 'markM', 'markB', 'addText',
   'prevBeat', 'nextBeat', 'prevMeasure', 'nextMeasure', 'prevSection', 'nextSection', 'selectMeasure', 'selectSection', 'loopAB', 'loopToggle',
   'speed100', 'speed50', 'speed25', 'speedUp', 'speedDown', 'pitchUp', 'pitchDown', 'mixLeft', 'mixCentre', 'mixRight', 'mixStereo', 'karaoke',
-  'stemsPage', 'muteVocals', 'soloVocals', 'muteDrums', 'soloDrums', 'muteBass', 'soloBass', 'muteOther', 'soloOther', 'stemsFull', 'zoomIn', 'zoomOut', 'zoomFit', 'fx', 'open', 'save', 'undo', 'redo'];
+  'stemsPage', 'muteVocals', 'soloVocals', 'muteDrums', 'soloDrums', 'muteBass', 'soloBass', 'muteOther', 'soloOther', 'stemsFull', 'zoomIn', 'zoomOut', 'zoomFit', 'fx', 'licc', 'addLick', 'tunerPedal', 'looperPedal', 'open', 'save', 'undo', 'redo'];
 const keys = new Shortcuts(app, commands, ORDER);
 
 function setMix(mode, pan) {
@@ -562,6 +607,7 @@ view.on('edit-text', (id, x, y) => textPopover(id, x, y));
 
 // ------------------------------------------------------------- toolbar
 const fx = initFx(app);
+app.licks = initLicks(app, { media: mediaSnap, selection: () => view.sel, open: openLick });
 app.openFx = (page) => fx.open(page);
 initStems(app);
 function renderPresets() {
@@ -616,58 +662,7 @@ window.addEventListener('drop', (e) => {
   if (f) { setTab('track'); openFile(f); }
 });
 
-// ------------------------------------------------------- record and export
-const rec = new Recorder();
-const recBtn = $('#recordBtn');
-function recLabel() {
-  recBtn.classList.toggle('rec', rec.on);
-  $('#recordText').textContent = rec.on ? `Stop ${fmt(rec.seconds)}` : 'Record';
-  recBtn.title = rec.on ? 'Stop recording and open it as a track' : 'Record from an input into a new track';
-}
-setInterval(() => { if (rec.on) recLabel(); }, 250);
-async function finishRecording() {
-  const r = rec.stop(); rec.close(); recLabel();
-  if (r.L.length < r.sr * 0.3) { app.toast('Nothing recorded', 'That was too short to keep'); return; }
-  const d = new Date(), two = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}.${two(d.getMinutes())}`; // local time
-  const name = `Recording ${stamp}.wav`;
-  const wav = encodeWav([r.L, r.R], r.sr);
-  let path = null;
-  if (app.desktop && app.desktop.saveAudio) { try { const res = await app.desktop.saveAudio(new Uint8Array(wav), { name, auto: true }); path = res && res.path; } catch (e) { /* keep it in memory */ } }
-  await openFile(new File([wav], name, { type: 'audio/wav' }), { path });
-  app.toast('Recording opened', path ? 'Saved in ' + path.split(/[\\/]/).slice(-2, -1)[0] : 'Use Export audio to keep it as a file');
-}
-recBtn.addEventListener('click', async () => {
-  if (rec.on) { finishRecording(); return; }
-  const r = recBtn.getBoundingClientRect();
-  let devs = [];
-  try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch (e) { /* none listed */ }
-  let raf = 0;
-  app.pop.show(r.left, r.bottom, `<h4>Record a new track</h4>
-    <label>Input<select data-dev>${devs.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Input ' + (i + 1))}</option>`).join('') || '<option value="">Default input</option>'}</select></label>
-    <div class="meterbar" aria-hidden="true"><b data-meter></b></div>
-    <p class="fx-note" data-note>Opening the input…</p>
-    <div class="row"><button type="button" data-cancel>Cancel</button><button type="button" class="primary" data-ok disabled>Start recording</button></div>`, (el) => {
-    app.pop.onClose = () => { cancelAnimationFrame(raf); if (!rec.on) rec.close(); };
-    const sel = el.querySelector('[data-dev]'), ok = el.querySelector('[data-ok]'), note = el.querySelector('[data-note]'), meter = el.querySelector('[data-meter]');
-    if (S.recordDevice && devs.some((d) => d.deviceId === S.recordDevice)) sel.value = S.recordDevice;
-    const openIt = async () => {
-      ok.disabled = true; note.textContent = 'Opening the input…';
-      try {
-        await rec.openInput(sel.value);
-        if (!note.isConnected) { if (!rec.on) rec.close(); return; } // closed while the input was opening
-        ok.disabled = false; note.textContent = 'Check the level, then start. Stopping opens the recording as a new track.';
-      } catch (e) { if (note.isConnected) note.textContent = 'Couldn’t open that input (' + (e.name || 'error') + ').'; }
-    };
-    sel.onchange = () => { S.recordDevice = sel.value; app.save(); openIt(); };
-    el.querySelector('[data-cancel]').onclick = () => app.pop.close();
-    ok.onclick = () => { if (P.playing()) P.pause(); rec.start(); recLabel(); app.pop.close(); };
-    const tick = () => { meter.style.width = Math.max(0, Math.min(100, ((rec.level + 60) / 60) * 100)) + '%'; raf = requestAnimationFrame(tick); };
-    tick();
-    openIt();
-  });
-});
-
+// ------------------------------------------------------------------ export
 $('#exportBtn').addEventListener('click', () => {
   if (!app.media || P.kind !== 'audio' || !app.mediaFile) { app.toast('Nothing to export', P.kind === 'yt' ? 'YouTube audio can’t be exported; open a file instead' : 'Open a recording as a file first'); return; }
   const r = $('#exportBtn').getBoundingClientRect(), sel = view.sel;
@@ -878,7 +873,7 @@ $('#modelClear').addEventListener('click', async () => {
 });
 $('#keysReset').addEventListener('click', () => keys.reset());
 $('#reset').addEventListener('click', () => {
-  const keep = ['learned', 'lastUrl', 'deviceId', 'channel', 'instrument', 'noiseRefDb', 'keymap', 'tab', 'outputDevice', 'recordDevice', 'theme', 'customTheme', 'voicings'];
+  const keep = ['learned', 'lastUrl', 'deviceId', 'channel', 'instrument', 'noiseRefDb', 'keymap', 'tab', 'outputDevice', 'theme', 'customTheme', 'voicings'];
   const fresh = defaultsKeeping(S, keep);
   for (const k of Object.keys(S)) delete S[k];
   Object.assign(S, fresh); app.save();
@@ -944,6 +939,13 @@ window.addEventListener('appinstalled', () => { installBtn.hidden = true; app.to
 
 // ----------------------------------------------------------------- start
 pedals = initFootswitches(app);
+app.pedals = initPedals(app, pedals);
+$('#tunerOut').addEventListener('click', () => app.pedals.toggleTuner());
+$('#looperOut').addEventListener('click', (e) => { e.currentTarget.blur(); app.pedals.toggleLooper(); }); // so Space goes to the looper, never this button
+app.on('pedals', () => {
+  $('#tunerOut').setAttribute('aria-pressed', String(app.pedals.tunerOut));
+  $('#looperOut').setAttribute('aria-pressed', String(app.pedals.looperOut));
+});
 app.disclosures = initDisclosures();
 const spec = initSpectrum(app);
 bindSettings(); renderPresets(); renderToolbar();
@@ -952,7 +954,7 @@ requestAnimationFrame(frame);
 
 // test hook (used by the automated tests; harmless otherwise)
 window.__chordRemote = {
-  app, player: P, S, doc, view, openFile, openYouTube, rec, renderAudio, stemStore, decode44,
+  app, player: P, S, doc, view, openFile, openYouTube, renderAudio, stemStore, decode44,
   get audio() { return pedals.audio; },
   get log() { return pedals.logItems; },
   loop: { get a() { return P.loop ? P.loop.a : view.pendingA; }, get b() { return P.loop ? P.loop.b : null; } },

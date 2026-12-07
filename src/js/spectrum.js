@@ -37,13 +37,23 @@ export function initSpectrum(app) {
     return { t0: t, t1: t + 0.5, label: 'half a second at the playhead' };
   }
 
+  // PP Kyoto has no condensed width, so a long name like B♭maj7♯11/A is set smaller rather than wrapped
+  const chordEl = $('#specChord');
+  function setChord(text) {
+    chordEl.textContent = text;
+    chordEl.style.fontSize = '';
+    const w = chordEl.clientWidth, need = chordEl.scrollWidth;
+    if (w && need > w) chordEl.style.fontSize = Math.max(24, Math.floor(parseFloat(getComputedStyle(chordEl).fontSize) * w / need)) + 'px';
+  }
+  if (document.fonts) document.fonts.ready.then(() => setChord(chordEl.textContent));
+
   const source = () => (app.analysisNow ? app.analysisNow() : app.analysis);
   function analyse(now) {
     if (pane.hidden) return;
     const a = source();
     if (!a || P.kind !== 'audio') {
       if (result !== null) { result = null; draw(); }
-      $('#specChord').textContent = '–';
+      setChord('–');
       $('#specAlt').textContent = '';
       $('#specNotes').textContent = '';
       $('#specSrc').textContent = P.kind === 'yt' ? 'YouTube doesn’t share its audio, so there’s nothing to analyse. Open the recording as a file.' : P.has() ? 'Simple mode can’t analyse this file.' : 'Open a recording to see its notes.';
@@ -60,7 +70,7 @@ export function initSpectrum(app) {
       result = { sp, notes, chords: guessChords(notes, P.semis + tr()), label: r.label };
     }
     const c = result.chords;
-    $('#specChord').textContent = c.length ? c[0].name : '–';
+    setChord(c.length ? c[0].name : '–');
     $('#specAlt').textContent = c.length > 1 && !c[0].single ? 'or ' + c.slice(1, 4).map((x) => x.name).join(', ') : '';
     $('#specNotes').textContent = result.notes.map((n) => spelled(shown(n.midi))).join('  ');
     const stem = a !== app.analysis ? app.stems.mix.listen : '';

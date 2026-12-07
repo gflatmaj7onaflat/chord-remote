@@ -101,23 +101,12 @@ async def main():
                 os.remove(proj)
             bad = await page.evaluate('async () => window.chordRemoteDesktop.readProjectMedia("/etc/passwd")')
             check(bad is None, 'only project files can be asked for their recording', bad)
-            # record a moment from the (fake) input: the take is kept as a WAV in Music/Chord Feature recordings
-            await page.click('#recordBtn')
-            await page.wait_for_selector('#pop [data-ok]:not([disabled])', timeout=8000)
-            await page.click('#pop [data-ok]')
-            await page.wait_for_timeout(1600)
-            await page.click('#recordBtn')
-            m = None
-            for _ in range(50):
-                await page.wait_for_timeout(200)
-                m = await page.evaluate('() => window.__chordRemote.app.media')
-                if m and m.get('name', '').startswith('Recording'):
-                    break
-            path = m and m.get('path')
-            check(bool(path) and os.path.isfile(path) and 'Chord Feature recordings' in path and os.path.getsize(path) > 100000,
-                  'a recording is saved as a WAV file in Music/Chord Feature recordings', path)
-            if path and os.path.isfile(path):
-                os.remove(path)
+            # a lick's recording is read from where it was opened, and only audio or video files are
+            song = os.path.join(ROOT, 'e2e/song.mp4')
+            r = await page.evaluate('async (p) => { const r = await window.chordRemoteDesktop.readMedia(p); return r && { name: r.name, n: r.bytes ? r.bytes.byteLength : 0 }; }', song)
+            check(bool(r and r['name'] == 'song.mp4' and r['n'] > 100000), 'a lick’s recording opens from its path', r)
+            bad = await page.evaluate('async () => [await window.chordRemoteDesktop.readMedia("/etc/passwd"), await window.chordRemoteDesktop.readMedia("relative/song.mp4")]')
+            check(bad == [None, None], 'only audio and video files, by full path', bad)
             bad = await page.evaluate('async () => window.chordRemoteDesktop.saveAudio("not audio", { auto: true })')
             check(bad is None, 'saving audio only accepts audio bytes', bad)
             check(not errors, 'no page errors' + ('' if not errors else ': ' + '; '.join(errors[:3])))

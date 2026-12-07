@@ -373,25 +373,6 @@ async def main():
             check(head > mid * 0.5, 'with no gap at the start', (round(float(head), 4), round(float(mid), 4)))
             await page.evaluate('() => { const P = window.__chordRemote.player; P.setRate(1); P.setPitch(0, 0); }')
 
-            print('record (the fake microphone plays tone.wav)')
-            await page.click('#recordBtn')
-            await page.wait_for_selector('#pop [data-ok]:not([disabled])', timeout=8000)
-            await page.screenshot(path=E2E('t-record.png'))
-            await page.click('#pop [data-ok]')
-            await page.wait_for_timeout(2200)
-            label = await page.text_content('#recordText')
-            await page.click('#recordBtn')
-            for _ in range(50):
-                await page.wait_for_timeout(200)
-                name = await page.evaluate('() => window.__chordRemote.app.media && window.__chordRemote.app.media.name')
-                if name and name.startswith('Recording'): break
-            st = await state(page)
-            check(label.startswith('Stop 0:0') and name and name.startswith('Recording') and 1.9 < st['d'] < 2.8, 'records from an input and opens it as a new track', (label, name, round(st['d'], 2)))
-            await page.evaluate('() => { const P = window.__chordRemote.player; P.seek(0.5); P.play(); }'); await page.wait_for_timeout(400)
-            r = await page.evaluate(PITCH_JS)
-            await page.evaluate('() => window.__chordRemote.player.pause()')
-            check(abs(r['hz'] - 220) < 2, 'the recording plays back what came in', round(r.get('hz', 0), 1))
-
             print('video file (song.mp4)')
             st = await open_file(page, E2E('song.mp4'))
             check(st['kind'] == 'audio', 'the video’s sound goes through the stretch player', st['kind'])

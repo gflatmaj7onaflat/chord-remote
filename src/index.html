@@ -24,12 +24,15 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <input id="url" type="text" placeholder="Paste a YouTube link" spellcheck="false" aria-label="YouTube link">
     <button type="submit">Load</button>
   </form>
-  <button type="button" id="recordBtn" title="Record from an input into a new track"><span class="led"></span><span id="recordText">Record</span></button>
-  <button type="button" id="saveProject" title="Save markers, loops, notes and settings for this recording as a project file (Ctrl+S)">Save</button>
-  <button type="button" id="exportBtn" title="Save the selection or the whole track as a WAV file, with speed, pitch, mix and EQ applied">Export</button>
-  <button type="button" class="gled" id="gled" title="Gestures: not listening. Open the Footswitches tab to start." aria-label="Gesture input status"><span class="led"></span><span id="gledText">Gestures off</span></button>
-  <button type="button" id="openSettings" aria-controls="drawer" aria-expanded="false">Settings</button>
-  <button id="install" type="button" hidden title="Add Chord Feature to your app launcher">Install app</button>
+  <div class="top-grp">
+    <button type="button" id="saveProject" title="Save markers, loops, notes and settings for this recording as a project file (Ctrl+S)">Save</button>
+    <button type="button" id="exportBtn" title="Save the selection or the whole track as a WAV file, with speed, pitch, mix and EQ applied">Export</button>
+  </div>
+  <div class="top-grp top-end">
+    <button type="button" class="gled" id="gled" title="Gestures: not listening. Open the Footswitches tab to start." aria-label="Gesture input status"><span class="led"></span><span id="gledText">Gestures off</span></button>
+    <button type="button" id="openSettings" aria-controls="drawer" aria-expanded="false">Settings</button>
+    <button id="install" type="button" hidden title="Add Chord Feature to your app launcher">Install app</button>
+  </div>
 </header>
 
 <main id="screen-track" class="screen track" role="tabpanel" aria-labelledby="tab-track">
@@ -57,6 +60,11 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <button type="button" class="mk" id="mkM" title="Measure marker here (M)">M</button>
       <button type="button" class="mk" id="mkB" title="Beat marker here (B)">B</button>
       <button type="button" class="mk" id="mkT" title="Text note here (Ctrl+T)">Text</button>
+      <button type="button" class="mk tog" id="liccBtn" aria-pressed="false" aria-controls="licc" title="Licc: the lick library, loops kept from any recording">Licc</button>
+    </div>
+    <div class="grp" aria-label="Pedals">
+      <button type="button" class="tog" id="tunerOut" aria-pressed="false" aria-controls="tunerPedal" title="Tuner pedal: out and on, or away (T)">Tuner</button>
+      <button type="button" class="tog" id="looperOut" aria-pressed="false" aria-controls="looperPedal" title="Looper: out or away; Space is its footswitch while it’s out (O)">Looper</button>
     </div>
     <div class="grp" aria-label="Analysis">
       <button type="button" class="tog" id="tSpec" aria-pressed="false" title="Spectrum, guessed notes and chord names for the selection">Spectrum</button>
@@ -208,6 +216,20 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <input type="range" id="fxVol" min="0" max="150" step="1"></label>
     </div>
   </section>
+
+  <section class="fx licc" id="licc" hidden aria-labelledby="liccTitle">
+    <div class="fx-head" id="liccHead">
+      <h3 id="liccTitle">Licc</h3>
+      <span class="fx-disc" data-desc-head="licc" data-desc-label="the lick library"></span>
+      <button type="button" class="fx-close" id="liccFolder">New folder</button>
+      <button type="button" class="fx-close" id="liccClose" aria-label="Close the lick library">Close</button>
+    </div>
+    <div class="licc-body">
+      <p class="fx-note" data-desc="licc">Loops kept from any recording. A new lick lands at the bottom; double-click a name to rename it, and drag licks into folders. The play button opens the recording and loops the lick.</p>
+      <button type="button" id="liccAdd" class="licc-add">Add this loop</button>
+      <div id="liccList" class="licc-list"></div>
+    </div>
+  </section>
 </main>
 
 <main id="screen-pedals" class="screen pedals" role="tabpanel" aria-labelledby="tab-pedals" hidden>
@@ -321,6 +343,27 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
   </div>
 </dialog>
 
+<div class="pedal-tray" id="pedals" hidden>
+  <section class="pedal tuner-pd" id="tunerPedal" hidden aria-label="Tuner pedal">
+    <button type="button" class="pd-close" id="tpClose" aria-label="Put the tuner away" title="Put it away">×</button>
+    <div class="tp-screen" aria-live="off">
+      <div class="tp-mono" id="tpMono"><div class="tp-read"><span class="tp-note" id="tpNote">–</span><span class="tp-oct" id="tpOct"></span></div><div class="tp-needle" id="tpNeedle" aria-hidden="true"></div><span class="tp-cents num" id="tpCents"></span></div>
+      <div class="tp-poly" id="tpPoly" hidden></div>
+    </div>
+    <div class="tp-row"><select id="tpStrings" aria-label="Strings for strum tuning"></select><span class="tp-ref num" id="tpRef" title="The tuning reference (Footswitches, Detection)">A 440</span></div>
+    <div class="pd-name">Tuner</div>
+    <button type="button" class="pd-switch" id="tpSwitch" aria-label="Tuner footswitch: put it away"></button>
+  </section>
+  <section class="pedal looper-pd" id="looperPedal" hidden aria-label="Looper pedal" data-mode="empty">
+    <button type="button" class="pd-close" id="lpClose" aria-label="Put the looper away" title="Put it away">×</button>
+    <span class="pd-led" id="lpLed" aria-hidden="true"></span>
+    <div class="knob" id="lpKnob" role="slider" tabindex="0" aria-label="Loop level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span></span></div>
+    <span class="pd-knob-label">Loop level</span>
+    <div class="pd-name">Looper</div>
+    <button type="button" class="pd-switch" id="lpSwitch" aria-label="Looper footswitch (Space)"></button>
+    <p class="pd-status" id="lpStatus" aria-live="polite">Space records</p>
+  </section>
+</div>
 <div class="toast" id="toast" role="status" aria-live="polite"><b></b><span></span></div>
 <div class="pop" id="pop" hidden></div>
 
@@ -348,6 +391,9 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <small data-desc="s-stems">If separating on the graphics card gives odd results or crashes, use the processor: slower, but it always works.</small></label>
   <p class="dim" id="stemUsage"></p>
   <div class="fx-row"><button type="button" id="stemsClear">Delete kept stems</button><button type="button" id="modelClear">Delete the downloaded model</button></div>
+  <h3 data-desc-head="s-pedals">Looper</h3>
+  <label class="field"><span>Overdub timing <output id="lpOffsetOut">0 ms</output></span><input type="range" id="lpOffset" min="-60" max="60" step="1" value="0">
+    <small data-desc="s-pedals">The looper places what you play by the input and output delay the system reports, so overdubs land where you heard the loop. If they land late, move this right; if early, left.</small></label>
   <h3 data-desc-head="s-keys">Keyboard shortcuts</h3>
   <small data-desc="s-keys">Click a key to change it, then press the new key. Escape cancels.</small>
   <div class="keys" id="keys"></div>

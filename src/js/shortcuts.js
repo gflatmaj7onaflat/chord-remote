@@ -18,7 +18,7 @@ const RAW_DEFAULTS = {
   zoomIn: 'Mod+ArrowRight', zoomOut: 'Mod+ArrowLeft', zoomFit: 'Mod+Digit0',
   loopAB: 'KeyL', loopToggle: 'Mod+KeyL', selectMeasure: 'Mod+KeyM', selectSection: 'Mod+Shift+KeyM',
   mixLeft: 'Shift+KeyL', mixCentre: 'Shift+KeyC', mixRight: 'Shift+KeyR', mixStereo: 'Shift+KeyS', karaoke: 'Shift+KeyK',
-  fx: 'KeyF', open: 'Mod+KeyO', save: 'Mod+KeyS', undo: 'Mod+KeyZ', redo: 'Mod+Shift+KeyZ',
+  fx: 'KeyF', addLick: 'KeyK', tunerPedal: 'KeyT', looperPedal: 'KeyO', open: 'Mod+KeyO', save: 'Mod+KeyS', undo: 'Mod+KeyZ', redo: 'Mod+Shift+KeyZ',
   // like YouTube: 0 jumps to the start, 1 to 10% ... 9 to 90%
   jump0: 'Digit0', jump1: 'Digit1', jump2: 'Digit2', jump3: 'Digit3', jump4: 'Digit4', jump5: 'Digit5', jump6: 'Digit6', jump7: 'Digit7', jump8: 'Digit8', jump9: 'Digit9',
 };
@@ -71,6 +71,7 @@ export class Shortcuts {
   keyFor(id) { return this.map()[id] || null; }
   onKey(e) {
     if (this.waiting) { this.capture(e); return; }
+    if (this.app.keyIntercept && this.app.keyIntercept(e, 'down')) return; // the looper's footswitch, while it's out
     if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
     const id = this.lookup(comboOf(e));
@@ -84,6 +85,7 @@ export class Shortcuts {
     c.run();
   }
   onKeyUp(e) {
+    if (this.app.keyIntercept && this.app.keyIntercept(e, 'up')) return;
     if (!this.held) return;
     const id = this.held, combo = this.keyFor(id);
     if (combo && combo.split('+').pop() === e.code) { this.held = null; const c = this.cmds[id]; if (c.up) c.up(); }

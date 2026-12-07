@@ -4,6 +4,7 @@ import { $, $$, PC, noteName } from './util.js';
 import { C } from './theme.js';
 import { initVoicings } from './voicings.js';
 import { Tuner, tuneTo } from './tuner.js';
+import { PolyTuner } from './polytune.js';
 
 const CR = require('../engine.js');
 
@@ -176,6 +177,12 @@ export function initFootswitches(app) {
 
   // --------------------------------------------------------- triggers
   const logItems = [];
+  /** What a heard gesture (a trigger kind, or 'v:' + a voicing) would do. */
+  function actionFor(g) {
+    if (g.startsWith('v:')) { const v = mine.find(g.slice(2)); return v ? v.action : null; }
+    const sw = switchOf(g);
+    return sw ? S.map[sw] : null;
+  }
   function trigger(id, detail) {
     const v = id.startsWith('v:') ? mine.find(id.slice(2)) : null;
     if (id.startsWith('v:') && !v) return; // deleted while it rang
@@ -249,9 +256,14 @@ export function initFootswitches(app) {
       let x = l;
       if (S.channel === 'R') x = r;
       else if (S.channel === 'mix') { x = new Float32Array(l.length); for (let i = 0; i < l.length; i++) x[i] = 0.5 * (l[i] + r[i]); }
-      // the engine keeps listening while the tuner is on (so nothing jumps when it goes off); its gestures are dropped
-      if (tuning) { audio.tuner.gateDb = Math.max(-70, audio.engine.monitor.gateDb); audio.tuner.push(x); } // quiet strings and hum stay blank
-      for (const ev of audio.engine.process(x)) if (!tuning || (ev.type !== 'gesture' && ev.type !== 'note')) onEngineEvent(ev);
+      // the engine keeps listening while the tuner is on (so nothing jumps when it goes off); its gestures are
+      // dropped, except one that puts the tuner pedal away (so it can be put away hands-free)
+      if (tuning) {
+        const gate = Math.max(-70, audio.engine.monitor.gateDb); // quiet strings and hum stay blank
+        audio.tuner.gateDb = gate; audio.tuner.push(x);
+        if (tuningBy === 'pedal') { audio.poly.gateDb = gate; audio.poly.push(x); }
+      }
+      for (const ev of audio.engine.process(x)) if (!tuning || (ev.type !== 'gesture' && ev.type !== 'note') || (ev.type === 'gesture' && actionFor(ev.gesture) === 'tunerPedal')) onEngineEvent(ev);
       app.player.tick(performance.now()); // audio blocks keep arriving when the window is in the background; frames don't
     };
     let node;
@@ -265,20 +277,23 @@ export function initFootswitches(app) {
       node.onaudioprocess = (ev) => { const b = ev.inputBuffer; const l = b.getChannelData(0).slice(); onBlock(l, b.numberOfChannels > 1 ? b.getChannelData(1).slice() : l); };
     }
     src.connect(node); node.connect(sink);
-    audio.ctx = ctx; audio.stream = stream; audio.running = true;
+    audio.ctx = ctx; audio.stream = stream; audio.src = src; audio.track = stream.getAudioTracks()[0] || null; audio.running = true;
     audio.engine = new CR.Engine(ctx.sampleRate, engineOptions());
     audio.tuner = new Tuner(ctx.sampleRate, { makeFFT: CR.makeFFT });
+    audio.poly = new PolyTuner(ctx.sampleRate, { makeFFT: CR.makeFFT });
     audio.engine.setLearned(S.learned);
     audio.engine.setVoicings(mine.forEngine());
     audio.engine.calibrate(1.5);
     $('#listen').disabled = false; $('#listen').textContent = 'Stop listening'; $('#listen').classList.remove('primary');
     setStatus('Measuring the noise for a moment. Keep your hands off the strings.');
+    app.emit('input', true);
     await fillDevices(stream);
   }
   function stopAudio() {
+    if (audio.running) app.emit('input', false); // the looper keeps its loop before the input goes
     if (audio.stream) audio.stream.getTracks().forEach((t) => t.stop());
     if (audio.ctx) audio.ctx.close().catch(() => {});
-    audio.ctx = audio.stream = audio.engine = audio.tuner = null; audio.running = false;
+    audio.ctx = audio.stream = audio.engine = audio.tuner = audio.poly = audio.src = audio.track = null; audio.running = false;
     if (tuning) setTuning(false);
     $('#listen').textContent = 'Start listening'; $('#listen').classList.add('primary');
     $('#mtext').textContent = 'Not listening'; $('#mgateText').textContent = '';
@@ -299,7 +314,7 @@ export function initFootswitches(app) {
   $('#listen').addEventListener('click', (e) => { e.currentTarget.blur(); if (audio.running) { stopAudio(); setStatus('Stopped listening.'); } else startAudio(S.deviceId); });
   $('#device').addEventListener('change', (e) => { S.deviceId = e.target.value; app.save(); startAudio(S.deviceId); });
   $('#channel').value = S.channel;
-  $('#channel').addEventListener('change', (e) => { S.channel = e.target.value; app.save(); $('#chanHint').hidden = true; });
+  $('#channel').addEventListener('change', (e) => { S.channel = e.target.value; app.save(); $('#chanHint').hidden = true; app.emit('channel'); });
   function applyEngine() { if (audio.engine) audio.engine.setOptions(engineOptions()); }
   function applyVoicings() { if (audio.engine) audio.engine.setVoicings(mine.forEngine()); }
 
@@ -349,15 +364,17 @@ export function initFootswitches(app) {
   function renderInst() { instButtons.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.inst === S.instrument))); }
 
   // ------------------------------------------------------------- tuner
-  let tuning = false;
+  let tuning = false, tuningBy = null; // 'panel' (this page's Tune button) or 'pedal' (the tuner pedal)
   const tuneBtn = $('#tuneBtn'), tnRead = $('#tnRead'), tnNote = $('#tnNote'), tnOct = $('#tnOct'), tnCents = $('#tnCents'), tnHz = $('#tnHz');
   const tnStrip = $('#tnStrip');
   tnStrip.innerHTML = Array.from({ length: 21 }, (_, i) => `<i${i === 10 ? ' class="mid"' : ''}></i>`).join('');
   const tnSegs = [...tnStrip.children];
-  function setTuning(on) {
+  function setTuning(on, by = 'panel') {
+    const was = tuning;
     tuning = !!on && !!audio.tuner;
-    if (tuning) {
-      audio.tuner.reset();
+    tuningBy = tuning ? (was && tuningBy === 'pedal' ? 'pedal' : by) : null;
+    if (tuning && !was) {
+      audio.tuner.reset(); audio.poly.reset();
       if (teaching) { audio.engine.cancelLearn(); clearTimeout(teaching.timer); teaching = null; renderTeach(); }
       if (audio.engine) audio.engine.cancelNote();
       jumpUntil = 0;
@@ -365,10 +382,11 @@ export function initFootswitches(app) {
     tuneBtn.setAttribute('aria-pressed', String(tuning));
     tuneBtn.textContent = tuning ? 'Stop tuning' : 'Tune';
     renderTuner(null);
+    if (was !== tuning) app.emit('tuning', tuning);
   }
   tuneBtn.addEventListener('click', async (e) => {
     e.currentTarget.blur();
-    if (tuning) { setTuning(false); return; }
+    if (tuning) { if (tuningBy === 'pedal') app.emit('tunerPedalAway'); setTuning(false); return; }
     if (!audio.running) await startAudio(S.deviceId);
     if (audio.running) setTuning(true);
   });
@@ -478,7 +496,7 @@ export function initFootswitches(app) {
   }
 
   function frame(now, visible) {
-    if (tuning && !visible) setTuning(false); // leaving the page puts gestures back on
+    if (tuning && tuningBy === 'panel' && !visible) setTuning(false); // leaving the page puts gestures back on (the pedal keeps tuning)
     updateLed(now);
     const eng = audio.engine;
     if (!visible) { if (eng) trace.push({ t: now, m: eng.monitor.midi }); while (trace.length && trace[0].t < now - 3000) trace.shift(); return; }
@@ -500,7 +518,7 @@ export function initFootswitches(app) {
           const h = $('#chanHint');
           h.innerHTML = `The signal is on ${target === 'R' ? 'input 2' : 'input 1'}. <br><button type="button">Use ${target === 'R' ? 'input 2' : 'input 1'}</button>`;
           h.hidden = false;
-          h.querySelector('button').onclick = () => { S.channel = target; app.save(); $('#channel').value = target; h.hidden = true; audio.mismatchSince = 0; };
+          h.querySelector('button').onclick = () => { S.channel = target; app.save(); $('#channel').value = target; h.hidden = true; audio.mismatchSince = 0; app.emit('channel'); };
         }
       } else audio.mismatchSince = 0;
 
@@ -591,7 +609,9 @@ export function initFootswitches(app) {
 
   renderInst(); renderBoard(); renderTeach(); bindSettings(); renderLog();
   return {
-    audio, logItems, frame, refreshActionLabels, setTuning, get tuning() { return tuning; },
+    audio, logItems, frame, refreshActionLabels, setTuning, get tuning() { return tuning; }, get tuningBy() { return tuningBy; },
+    /** Start listening if needed; resolves true once the input runs. */
+    async listen() { if (!audio.running) await startAudio(S.deviceId); return audio.running; },
     reset() { checkTriggers(); bindSettings(); renderBoard(); renderTeach(); applyEngine(); mine.render(); applyVoicings(); armed.checked = !!S.armed; gateAuto.checked = !!S.gateAuto; gateSlider.value = S.gateDb; renderInst(); },
   };
 }
