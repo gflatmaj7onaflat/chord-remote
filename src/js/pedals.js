@@ -51,20 +51,32 @@ export function initPedals(app, fs) {
   app.on('tuning', (on) => { if (!on && !tp.hidden) { tp.hidden = true; sync(); } }); // stopped listening, or the Tune button
   app.on('tunerPedalAway', hideTuner);
 
-  let lastPoly = -1e9, shown = '';
+  // the mini toggle: poly (strum the open strings, a column each) or mono (one note, the needle)
+  const tunerMode = () => (S.tunerMode === 'mono' ? 'mono' : 'poly');
+  const modeBtn = $('#tpMode');
+  function showMode() {
+    const m = tunerMode();
+    tp.dataset.mode = m;
+    modeBtn.setAttribute('aria-checked', String(m === 'mono'));
+    modeBtn.title = m === 'poly' ? 'Poly: strum the open strings. Click for mono, one note at a time.' : 'Mono: one note at a time. Click for poly, all the strings at once.';
+  }
+  modeBtn.addEventListener('click', () => { S.tunerMode = tunerMode() === 'poly' ? 'mono' : 'poly'; app.save(); showMode(); renderTunerPedal(true); });
+  showMode();
+
+  let shown = '';
   function renderTunerPedal(force) {
-    const a = fs.audio, now = performance.now();
+    const a = fs.audio;
     const set = STRING_SETS[stringsKey()];
     if (a.poly) a.poly.setStrings(set.midis, +S.refA4);
     const poly = a.poly && a.poly.result, mono = a.tuner && a.tuner.reading;
-    if (poly && poly.poly) lastPoly = now;
-    const showPoly = !!poly && now - lastPoly < 900; // a strum stays on screen while it rings
+    const showPoly = tunerMode() === 'poly';
     let key;
     if (showPoly) {
-      key = 'p' + poly.strings.map((s) => (s.heard ? Math.round(s.cents) + (s.shared ? 's' : '') : '-')).join();
+      const strs = poly ? poly.strings : [];
+      key = 'p' + (poly ? strs.map((s) => (s.heard ? Math.round(s.cents) + (s.shared ? 's' : '') : '-')).join() : '');
       if (key !== shown || force) {
-        poly.strings.forEach((s, i) => {
-          const leds = cols[i]; if (!leds) return;
+        cols.forEach((leds, i) => {
+          const s = strs[i] || { heard: false };
           let at = -1;
           if (s.heard) { const k = STEPS.findIndex((t) => Math.abs(s.cents) < t); const step = k < 0 ? 4 : k; at = 4 - Math.sign(s.cents) * step; if (step === 0) at = 4; }
           leds.forEach((el, j) => { el.className = (j === 4 ? 'mid' : '') + (j === at ? (at === 4 ? ' tune' : ' on') : '') + (j === at && s.shared ? ' unsure' : ''); });
@@ -72,7 +84,7 @@ export function initPedals(app, fs) {
         });
       }
     } else {
-      let note = '–', oct = '', cents = fs.tuning ? 'Play a string or strum' : 'Starting…', lit = -1, inTune = false;
+      let note = '–', oct = '', cents = fs.tuning ? 'Play a string' : 'Starting…', lit = -1, inTune = false;
       if (mono) {
         const t = tuneTo(mono.hz, +S.refA4), c = Math.round(t.cents), name = noteName(t.note);
         note = name.replace(/-?\d+$/, ''); oct = name.slice(note.length);
@@ -144,8 +156,7 @@ export function initPedals(app, fs) {
   sw.addEventListener('keydown', (e) => { if ((e.key === 'Enter') && !e.repeat) { e.preventDefault(); press(e.timeStamp); } });
   sw.addEventListener('keyup', (e) => { if (e.key === 'Enter') release(); });
   app.keyIntercept = (e, phase) => {
-    if (lp.hidden || e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return false;
-    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return false;
+    if (lp.hidden || e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return false; // typing and Tab-focused controls were let through already (shortcuts.js)
     e.preventDefault();
     if (phase === 'down') { if (!e.repeat) press(e.timeStamp); } else release();
     return true;

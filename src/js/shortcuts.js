@@ -51,6 +51,26 @@ export function keyLabel(combo) {
   }).join('+');
 }
 
+// Which keys a focused element keeps. A text field keeps them all. A control reached with Tab or the arrow keys keeps
+// Space and Enter (that's how the keyboard presses it), and a form control its other keys too. A control that was
+// clicked, or given the focus by the page, keeps nothing more: after a click, Space and Enter are the player's again.
+const TEXT = 'textarea, [contenteditable]:not([contenteditable=false]), input:not([type]), input[type=text], input[type=search], input[type=url], input[type=email], input[type=number], input[type=password], input[type=tel]';
+const CONTROL = 'button, a[href], summary, select, input, [role=button], [role=tab], [role=switch], [role=slider], [role=checkbox], [role=radio], [role=menuitem], [role=option]';
+const NAV_KEYS = new Set(['Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
+let navAt = -Infinity;
+const byKeyboard = new WeakSet();
+document.addEventListener('keydown', (e) => { if (NAV_KEYS.has(e.key)) navAt = performance.now(); }, true);
+document.addEventListener('focusin', (e) => { if (performance.now() - navAt < 400) byKeyboard.add(e.target); else byKeyboard.delete(e.target); }, true);
+export function keyOwner(e) {
+  const t = e.target;
+  if (!t || !t.closest) return { kind: 'app' };
+  if (t.closest(TEXT)) return { kind: 'field' };
+  const el = t.closest(CONTROL);
+  if (!el) return { kind: 'app' };
+  return { kind: byKeyboard.has(el) ? 'control' : 'clicked', el, form: el.matches('select, input, [role=slider]') };
+}
+const isPress = (e) => e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter';
+
 export class Shortcuts {
   /** commands: { id: { label, run(), down?(), up?(), repeat? } } */
   constructor(app, commands, order) {
@@ -71,13 +91,16 @@ export class Shortcuts {
   keyFor(id) { return this.map()[id] || null; }
   onKey(e) {
     if (this.waiting) { this.capture(e); return; }
+    const own = keyOwner(e), press = isPress(e);
+    if (own.kind === 'field' || (own.kind === 'control' && (press || own.form))) return;
+    if (own.kind === 'clicked') {
+      if (press) { own.el.blur(); e.preventDefault(); } // a clicked button isn't pressed again by Space or Enter
+      else if (own.form) return;                         // a clicked list or slider keeps its arrows
+    }
     if (this.app.keyIntercept && this.app.keyIntercept(e, 'down')) return; // the looper's footswitch, while it's out
-    if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
     const id = this.lookup(comboOf(e));
     if (!id) return;
-    // Space and Enter on a focused button belong to the button
-    if ((e.code === 'Space' || e.code === 'Enter') && e.target.closest && e.target.closest('button, a, [role=tab]')) return;
     const c = this.cmds[id];
     e.preventDefault();
     if (c.down) { if (!e.repeat) { this.held = id; c.down(); } return; }
@@ -85,6 +108,8 @@ export class Shortcuts {
     c.run();
   }
   onKeyUp(e) {
+    const own = keyOwner(e);
+    if (own.kind === 'field' || (own.kind === 'control' && (isPress(e) || own.form))) return;
     if (this.app.keyIntercept && this.app.keyIntercept(e, 'up')) return;
     if (!this.held) return;
     const id = this.held, combo = this.keyFor(id);

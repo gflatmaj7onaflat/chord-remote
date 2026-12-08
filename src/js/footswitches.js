@@ -244,6 +244,7 @@ export function initFootswitches(app) {
         : e && (e.name === 'NotFoundError' || e.name === 'OverconstrainedError') ? 'That input isn’t available. Plug in the interface and press Start listening again.'
         : 'Couldn’t open the audio input (' + (e && e.name || 'unknown error') + ').';
       $('#mtext').textContent = 'Not listening'; setStatus(why);
+      app.toast('Not listening', why); // started from the header, the page with the status may not be showing
       if (deviceId) { S.deviceId = ''; app.save(); }
       return;
     }
@@ -491,7 +492,10 @@ export function initFootswitches(app) {
       gledState = st + text;
       gled.className = 'gled ' + st;
       gledText.textContent = text;
-      gled.title = !audio.running ? 'Gestures: not listening. Open the Footswitches tab to start.' : tuning ? 'The tuner is on, so gestures are paused.' : S.armed ? 'Listening to your instrument. Click to see the footswitches.' : 'Listening, but gestures leave the player alone (switch it on in Footswitches).';
+      gled.setAttribute('aria-pressed', String(audio.running));
+      gled.title = !audio.running ? 'Not listening. Click to start listening to your instrument.'
+        : tuning ? 'The tuner is on, so gestures are paused. Click to stop listening (the tuner goes too).'
+        : S.armed ? 'Listening to your instrument. Click to stop.' : 'Listening, but gestures leave the player alone (switch it on in Footswitches). Click to stop.';
     }
   }
 
@@ -612,6 +616,12 @@ export function initFootswitches(app) {
     audio, logItems, frame, refreshActionLabels, setTuning, get tuning() { return tuning; }, get tuningBy() { return tuningBy; },
     /** Start listening if needed; resolves true once the input runs. */
     async listen() { if (!audio.running) await startAudio(S.deviceId); return audio.running; },
+    // the light in the header: start or stop listening, from any screen
+    async toggleListening() {
+      if (audio.running) { stopAudio(); setStatus('Stopped listening.'); return false; }
+      await startAudio(S.deviceId);
+      return audio.running;
+    },
     reset() { checkTriggers(); bindSettings(); renderBoard(); renderTeach(); applyEngine(); mine.render(); applyVoicings(); armed.checked = !!S.armed; gateAuto.checked = !!S.gateAuto; gateSlider.value = S.gateDb; renderInst(); },
   };
 }

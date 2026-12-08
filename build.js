@@ -48,6 +48,6 @@ for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-m
 const hash = crypto.createHash('sha1');
 for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest', ...pedalArt.map((f) => 'pedals/' + f)]) hash.update(fs.readFileSync(path.join(out, f)));
 const version = hash.digest('hex').slice(0, 10);
-fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(here('src/pwa/sw.js'), 'utf8').replace('__VERSION__', version));
+fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(here('src/pwa/sw.js'), 'utf8').replace('__VERSION__', version).replace('__PEDAL_FILES__', JSON.stringify(pedalArt.map((f) => './pedals/' + f))));
 const kb = (f) => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
 console.log(`app/: app.js ${kb('app.js')}, app.css ${kb('app.css')}, stretch ${kb('vendor/SignalsmithStretch.js')}, stems worker ${kb('stemsworker.js')}; service worker ${version}`);

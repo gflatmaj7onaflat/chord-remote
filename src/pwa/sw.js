@@ -4,7 +4,7 @@
 const CACHE = 'chord-remote-__VERSION__';
 const FILES = ['./', './index.html', './app.css', './app.js', './vendor/SignalsmithStretch.js', './manifest.webmanifest',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png', './fonts/archivo-latin-wdth-normal.woff2', './fonts/PPKyoto-Medium.otf',
-  ...['tuner', 'tuner-down', 'looper', 'looper-down', 'looper-led-violet', 'looper-led-red'].map((f) => `./pedals/${f}.webp`)];
+  ...__PEDAL_FILES__]; // the pedal renders, listed by build.js
 const SCOPE = new URL('./', self.location).pathname;
 
 self.addEventListener('install', (e) => {

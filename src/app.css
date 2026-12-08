@@ -562,6 +562,15 @@ h1 .disc svg, h2 .disc svg { width: 12px; height: 12px; }
 .knob { --turn: 135deg; left: 59.2px; top: 77.3px; width: 36.4px; height: 36.4px; border-radius: 50%; cursor: ns-resize; touch-action: none; }
 .knob span { position: absolute; left: 50%; top: 4.6px; width: 2.4px; height: 7px; margin-left: -1.2px; border-radius: 1.2px; background: #ebe6da; box-shadow: 0 0 1px rgba(0, 0, 0, .7); transform-origin: 50% 13.6px; transform: rotate(var(--turn)); }
 .knob:focus-visible { outline: 2px solid var(--led); outline-offset: 4px; }
+/* the tuner's mini toggle: the render of its lever each way, the legends printed either side */
+.pd-body > .tp-lever { left: 115px; top: 161px; width: 57.5px; height: 57.5px; opacity: 0; pointer-events: none; }
+.tuner-pd[data-mode=poly] .tp-lever.poly, .tuner-pd[data-mode=mono] .tp-lever.mono { opacity: 1; }
+.pd-body > .tp-legend { top: 185.4px; width: 40px; font: 600 9.5px/1 "Archivo", system-ui, sans-serif; font-stretch: 87.5%; letter-spacing: .04em; color: #141414; opacity: .8; pointer-events: none; }
+.tp-legend.poly { left: 87.6px; text-align: right; }
+.tp-legend.mono { left: 160.4px; }
+.pd-body > .tp-mode { left: 102px; top: 175px; width: 84px; height: 30px; min-height: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; }
+.tp-mode:hover { background: transparent; }
+.tp-mode:focus-visible { outline: 2px solid var(--led); outline-offset: 2px; }
 /* the tuner's window: LEDs behind the render's dark glass, faint when unlit */
 .pd-body > .tp-screen { left: 55.2px; top: 49.8px; width: 177.6px; height: 110.4px; border-radius: 7.2px; overflow: hidden; padding: 8px 12px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .tp-mono { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 100%; }

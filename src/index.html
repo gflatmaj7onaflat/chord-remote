@@ -29,7 +29,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <button type="button" id="exportBtn" title="Save the selection or the whole track as a WAV file, with speed, pitch, mix and EQ applied">Export</button>
   </div>
   <div class="top-grp top-end">
-    <button type="button" class="gled" id="gled" title="Gestures: not listening. Open the Footswitches tab to start." aria-label="Gesture input status"><span class="led"></span><span id="gledText">Gestures off</span></button>
+    <button type="button" class="gled" id="gled" title="Not listening. Click to start listening to your instrument." aria-label="Listen for gestures" aria-pressed="false"><span class="led"></span><span id="gledText">Gestures off</span></button>
     <button type="button" id="openSettings" aria-controls="drawer" aria-expanded="false">Settings</button>
     <button id="install" type="button" hidden title="Add Chord Feature to your app launcher">Install app</button>
   </div>
@@ -346,12 +346,16 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
 <div class="pedal-tray" id="pedals" hidden>
   <!-- two pedals rendered by tools/render_pedals.py (src/pedals); the page adds what moves: the LED, the pressed
        switch, the knob's pointer and the tuner's lights. The caption under each holds what a real pedal wouldn't have -->
-  <section class="pedal tuner-pd" id="tunerPedal" hidden aria-label="Tuner pedal">
+  <section class="pedal tuner-pd" id="tunerPedal" hidden aria-label="Tuner pedal" data-mode="poly">
     <div class="pd-body">
       <div class="tp-screen" aria-live="off">
         <div class="tp-mono" id="tpMono"><div class="tp-read"><span class="tp-note" id="tpNote">–</span><span class="tp-oct" id="tpOct"></span></div><div class="tp-needle" id="tpNeedle" aria-hidden="true"></div><span class="tp-cents num" id="tpCents"></span></div>
         <div class="tp-poly" id="tpPoly" hidden></div>
       </div>
+      <img class="tp-lever poly" src="pedals/tuner-toggle-poly.webp" alt="" aria-hidden="true">
+      <img class="tp-lever mono" src="pedals/tuner-toggle-mono.webp" alt="" aria-hidden="true">
+      <span class="tp-legend poly" aria-hidden="true">poly</span><span class="tp-legend mono" aria-hidden="true">mono</span>
+      <button type="button" class="tp-mode" id="tpMode" role="switch" aria-checked="false" aria-label="Mono: tune one note at a time"></button>
       <button type="button" class="pd-switch" id="tpSwitch" aria-label="Tuner footswitch: put it away"></button>
       <img class="pd-down" src="pedals/tuner-down.webp" alt="" aria-hidden="true">
       <button type="button" class="pd-close" id="tpClose" aria-label="Put the tuner away" title="Put it away">×</button>

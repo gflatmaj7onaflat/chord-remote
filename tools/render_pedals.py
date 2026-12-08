@@ -140,6 +140,49 @@ def footswitch(sc, cx, cy, Ht, down=0.0, rot=11.0):
         sc.put(box, fn, mat)
 
 
+def toggle(sc, cx, cy, Ht, lever=None, tilt=17.0, rot=4.0):
+    """A mini toggle switch: keyed washer, hex nut, threaded bushing, and its nickel bat lever thrown left (-1) or
+    right (+1); without one, only what stays put."""
+    zw = Ht + 0.5; zn = zw + 1.8; zb = zn + 1.4
+    th = [math.radians(rot + 60 * k) for k in range(3)]
+    box = (cx - 7.5, cx + 7.5, cy - 7.5, cy + 7.5)
+
+    def washer(X, Y):
+        R = np.hypot(X - cx, Y - cy)
+        return np.full(X.shape, zw, np.float32), (R >= 3.3) & (R <= 5.6)
+
+    def nut(X, Y):
+        dx, dy = X - cx, Y - cy
+        R = np.hypot(dx, dy)
+        hx = np.maximum.reduce([np.abs(dx * math.cos(t) + dy * math.sin(t)) for t in th])
+        h = np.maximum(zn - np.maximum(R - 4.05, 0) * math.tan(math.radians(30)), zw + 0.05)
+        return h.astype(np.float32), (hx <= 4.3) & (R >= 3.25)
+
+    def bushing(X, Y):
+        R = np.hypot(X - cx, Y - cy)
+        return (zb - np.maximum(R - 2.95, 0)).astype(np.float32), (R > 2.1) & (R <= 3.25)
+
+    def bore(X, Y):
+        R = np.hypot(X - cx, Y - cy)
+        return np.full(X.shape, zb - 1.0, np.float32), R <= 2.1
+    for fn, mat in [(washer, ZINC), (nut, NICKEL), (bushing, NICKEL), (bore, GAP)]:
+        sc.put(box, fn, mat)
+    if lever:
+        a = math.radians(tilt)
+        B = np.array([cx, cy, zb - 0.6])
+        D = np.array([lever * math.sin(a), 0.0, math.cos(a)])
+
+        def bat(X, Y):  # a slightly flared shaft with a rounded end, as a run of spheres
+            h = np.full(X.shape, -np.inf, np.float32)
+            for t in np.linspace(0, 1, 80):
+                P = B + D * 10.5 * t
+                r = 1.4 + 0.25 * t
+                d2 = (X - P[0]) ** 2 + (Y - P[1]) ** 2
+                h = np.maximum(h, np.where(d2 < r * r, P[2] + np.sqrt(np.maximum(r * r - d2, 0)), -np.inf))
+            return h.astype(np.float32), np.isfinite(h)
+        sc.put(box, bat, NICKEL_POL)
+
+
 def knob(sc, cx, cy, Ht, R0=7.6, Hk=14.0, n=32, depth=0.16, rf=1.7):
     zk = Ht + Hk
 
@@ -219,17 +262,18 @@ def dc_jack(sc, ywall, cx, cz):
 
 
 # ---------------------------------------------------------------- the pedals
-def tuner_scene(down=0.0):
+def tuner_scene(down=0.0, lever=None):
     W, L, Ht, rc = 94.0, 119.5, 34.0, 6.0
     sc = Scene((-W / 2 - 13, W / 2 + 21, -L / 2 - 9, L / 2 + 19))
     dw = enclosure(sc, W, L, Ht, rc)
     win = dict(cx=0.0, cy=-25.0, ww=74.0, wl=46.0, r=3.0)
     window(sc, win['cx'], win['cy'], win['ww'], win['wl'], win['r'], Ht)
     footswitch(sc, 0.0, 32.0, Ht, down=down, rot=8)
+    toggle(sc, 0.0, 10.5, Ht, lever=lever)              # poly / mono
     side_jack(sc, W / 2 + dw * 0.5, 1, -22.0, 17.0)
     side_jack(sc, -W / 2 - dw * 0.5, -1, -22.0, 17.0)
     dc_jack(sc, -L / 2 - dw * 0.5, 0.0, 20.0)
-    sc.meta = dict(W=W, L=L, Ht=Ht, switch=(0.0, 32.0), window=win)
+    sc.meta = dict(W=W, L=L, Ht=Ht, switch=(0.0, 32.0), window=win, toggle=(0.0, 10.5))
     return sc
 
 
@@ -551,6 +595,12 @@ def main():
         save(render(make(down=1.6), sel=rows), name + '-down', feather_mm=3)  # same seed, so the same texture and noise
         g['down'] = [*sc.px(sc.xs[rows[2]] - 0.5 / RES, sc.ys[rows[0]] - 0.5 / RES), round(float((rows[3] - rows[2]) / RES * CSS_PX_MM), 1)]
         g['switch'] = [*sc.px(sx, sy), round(9.5 * CSS_PX_MM, 1)]
+        if 'toggle' in m:  # the toggle's lever, each way
+            tx, ty = m['toggle']
+            rows = crop_rows(sc, tx, ty, 12)
+            for side, label in [(-1, 'poly'), (1, 'mono')]:
+                save(render(make(lever=side), sel=rows), name + '-toggle-' + label, feather_mm=3)
+            g['toggle'] = [*sc.px(sc.xs[rows[2]] - 0.5 / RES, sc.ys[rows[0]] - 0.5 / RES), round(float((rows[3] - rows[2]) / RES * CSS_PX_MM), 1), *sc.px(tx, ty)]
         if 'window' in m:
             w = m['window']
             g['window'] = [*sc.px(w['cx'] - w['ww'] / 2, w['cy'] - w['wl'] / 2), round(w['ww'] * CSS_PX_MM, 1), round(w['wl'] * CSS_PX_MM, 1), round(w['r'] * CSS_PX_MM, 1)]

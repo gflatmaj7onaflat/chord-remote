@@ -775,7 +775,7 @@ function setTab(which) {
 }
 $('#tab-track').addEventListener('click', () => setTab('track'));
 $('#tab-pedals').addEventListener('click', () => setTab('pedals'));
-$('#gled').addEventListener('click', () => setTab('pedals'));
+$('#gled').addEventListener('click', () => pedals.toggleListening()); // the Footswitches tab is the way to the page
 $('#gotoPedals').addEventListener('click', () => setTab('pedals'));
 
 // -------------------------------------------------------------- settings
@@ -838,7 +838,17 @@ function closeDrawer() { drawer.classList.remove('open'); drawer.setAttribute('a
 $('#openSettings').addEventListener('click', openDrawer);
 $('#closeSettings').addEventListener('click', closeDrawer);
 scrim.addEventListener('click', closeDrawer);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer.classList.contains('open') && !keys.waiting) closeDrawer(); });
+// Esc goes back to the track screen from anywhere: Settings closes, the Footswitches page gives way. Whatever took the
+// Esc first keeps it: a menu, a dialog, a field being typed in, a name being edited, a key being set.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented || keys.waiting || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (e.target.closest && e.target.closest('textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])')) return;
+  let did = false;
+  if (drawer.classList.contains('open')) { closeDrawer(); if (drawer.contains(document.activeElement)) document.activeElement.blur(); did = true; }
+  if (S.tab !== 'track') { setTab('track'); did = true; }
+  if (did) e.preventDefault();
+});
 function bindSettings() {
   const step = $('#step'), ostep = $('#o-step');
   step.value = S.step; ostep.textContent = S.step + ' s';
