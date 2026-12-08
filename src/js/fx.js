@@ -4,6 +4,7 @@ import { $, $$, esc, fmt, clamp, pitchLabel, noteName } from './util.js';
 import { RefTone } from './tone.js';
 import { EQ_FREQS, EQ_MIN, EQ_MAX, EQ_PRESETS, flatEq } from './effects.js';
 import { C, onTheme } from './theme.js';
+import { wheelNotches } from './wheel.js';
 
 const SPEED_PRESETS = [200, 150, 125, 110, 100, 90, 80, 75, 70, 60, 50, 45, 40, 35, 30, 25, 20, 10];
 
@@ -121,8 +122,9 @@ export function initFx(app) {
   storedClick(loopList, 'loop'); storedClick(posList, 'pos');
   app.doc.on('change', renderStored);
   const vol = $('#fxVol');
-  vol.value = Math.round((S.volume || 1) * 100);
-  vol.addEventListener('input', () => { S.volume = +vol.value / 100; P.setVolume(S.volume); app.save(); render(); });
+  vol.value = Math.round(app.fxState.vol * 100);
+  vol.addEventListener('input', () => { app.setVolume(+vol.value / 100, true); render(); }); // the recording's own volume
+  vol.addEventListener('change', () => app.setVolume(+vol.value / 100));
 
   // --------------------------------------------------------------------- EQ
   const eqCv = $('#eqCanvas');
@@ -176,6 +178,19 @@ export function initFx(app) {
   eqCv.addEventListener('pointerdown', (e) => { eqCv.setPointerCapture(e.pointerId); eqDrag = { last: null }; eqSet(e); });
   eqCv.addEventListener('pointermove', (e) => { if (eqDrag) eqSet(e); });
   eqCv.addEventListener('pointerup', () => { eqDrag = null; app.applyEffects(); });
+  let eqWheelSave = 0;
+  eqCv.addEventListener('wheel', (e) => { // the wheel over a band raises or lowers it a dB a notch
+    e.preventDefault();
+    const n = wheelNotches(e, eqCv);
+    if (!n) return;
+    const r = eqCv.getBoundingClientRect(), i = Math.max(0, Math.min(EQ_FREQS.length - 1, Math.floor((e.clientX - r.left) / eqGeom().bw)));
+    const gains = app.fxState.eq.gains;
+    gains[i] = Math.max(EQ_MIN, Math.min(EQ_MAX, (gains[i] || 0) + n)) || 0;
+    app.fxState.eq.on = true;
+    app.applyEffects(true);
+    clearTimeout(eqWheelSave);
+    eqWheelSave = setTimeout(() => app.applyEffects(), 300);
+  }, { passive: false });
   eqCv.addEventListener('dblclick', (e) => {
     const r = eqCv.getBoundingClientRect(), i = Math.floor((e.clientX - r.left) / eqGeom().bw);
     if (i >= 0 && i < EQ_FREQS.length) { app.fxState.eq.gains[i] = 0; app.applyEffects(); }
@@ -235,7 +250,8 @@ export function initFx(app) {
     note.classList.toggle('warn', !can);
     note.textContent = can ? 'Shift by semitones to play along in another key; fine-tune to match a recording that isn’t at A = 440.'
       : yt ? 'YouTube videos can’t be pitch-shifted here. Open the recording as a file for pitch and tuning.' : 'This file plays in simple mode, which can’t shift pitch.';
-    $('#oVol').textContent = Math.round((S.volume || 1) * 100) + '%';
+    $('#oVol').textContent = Math.round(app.fxState.vol * 100) + '%';
+    if (document.activeElement !== vol) vol.value = Math.round(app.fxState.vol * 100);
     renderTone();
     const fxOk = !P.has() || P.kind === 'audio';
     $('#eqOn').checked = app.fxState.eq.on !== false;

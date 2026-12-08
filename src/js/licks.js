@@ -215,6 +215,7 @@ export function initLicks(app, h) {
   app.on('media', render);
   return {
     open, close, toggle, addLick, render,
+    get isOpen() { return !panel.hidden; },
     get library() { return lib; },
     reload() { lib = loadLibrary(); render(); },
   };

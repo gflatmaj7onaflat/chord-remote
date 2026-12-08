@@ -20,6 +20,7 @@ import * as stemStore from './stemstore.js';
 import { initDisclosures } from './disclose.js';
 import { initLicks } from './licks.js';
 import { initPedals } from './pedals.js';
+import { initWheel } from './wheel.js';
 
 const app = new Emitter();
 app.S = loadSettings();
@@ -33,10 +34,14 @@ app.loopOn = true;
 app.media = null;
 app.analysis = null;
 app.projectPath = null; app.projectHandle = null; app.pendingProject = null;
-app.fxState = { eq: { on: true, gains: flatEq() }, mix: { mode: 'stereo', pan: 0, keepLow: true } };
+// Fx belong to the recording: saved with it (snapshot) and back when it's opened again; a recording opened for the
+// first time starts from these
+const fxDefaults = () => ({ eq: { on: true, gains: flatEq() }, mix: { mode: 'stereo', pan: 0, keepLow: true }, vol: 1 });
+app.fxState = fxDefaults();
 const S = app.S, P = app.player, doc = app.doc;
 applyTheme(S); // before anything draws
-P.setVolume(S.volume || 1);
+P.setVolume(1);
+let fxPanel = null; // the Fx panel (js/fx.js), once it's built
 
 // ------------------------------------------------------------------- toast
 let toastTimer = 0;
@@ -98,6 +103,12 @@ app.applyEffects = (live) => {
   app.emit('effects');
   if (!live) schedulePersist();
 };
+/** The recording's volume (0 to 1.5). live: while dragging, don't save yet. */
+app.setVolume = (v, live) => {
+  app.fxState.vol = Math.max(0, Math.min(1.5, +v || 0));
+  P.setVolume(app.fxState.vol);
+  if (!live) schedulePersist();
+};
 
 // ------------------------------------------------------------- open media
 let loadToken = 0;
@@ -110,6 +121,11 @@ function closeMedia() {
   $('#ytwrap').innerHTML = '<div id="yt"></div>';
   showVideo(false);
   app.media = null; app.mediaFile = null; app.analysis = null; app.projectPath = null; app.projectHandle = null;
+  // the next recording starts clean: nothing of this one's Fx carries over (it was saved above)
+  app.fxState = fxDefaults();
+  P.setRate(1); P.setPitch(0, 0); P.setVolume(1);
+  app.applyEffects(true);
+  if (fxPanel) fxPanel.render();
   view.setMedia({ duration: 0 });
   overview.invalidate();
   doc.load(null);
@@ -230,7 +246,7 @@ function snapshot() {
     : { kind: 'file', name: m.name, size: m.size, path: m.path || undefined, duration: +view.duration.toFixed(3) };
   return {
     media, doc: doc.data(),
-    fx: { rate: P.rate, semis: P.semis, cents: P.cents, eq: app.fxState.eq, mix: app.fxState.mix, stems: app.stems.mix },
+    fx: { rate: P.rate, semis: P.semis, cents: P.cents, eq: app.fxState.eq, mix: app.fxState.mix, vol: app.fxState.vol, stems: app.stems.mix },
     view: { t0: +view.t0.toFixed(3), pps: +view.pps.toFixed(3) },
     selection: view.sel, loopOn: app.loopOn, position: +P.time().toFixed(3),
   };
@@ -250,7 +266,9 @@ function restoreState(name) {
   app.fxState.eq = { on: !(fx.eq && fx.eq.on === false), gains };
   const mix = fx.mix || {};
   app.fxState.mix = { mode: ['stereo', 'mono', 'karaoke'].includes(mix.mode) ? mix.mode : 'stereo', pan: Math.max(-1, Math.min(1, +mix.pan || 0)), keepLow: mix.keepLow !== false };
+  app.setVolume(fx.vol == null ? 1 : fx.vol, true);
   app.applyEffects(true);
+  if (fxPanel) fxPanel.render();
   app.stems.setMixState(fx.stems);
   app.loopOn = !(st && st.loopOn === false);
   pendingView = st || null;
@@ -447,7 +465,7 @@ app.jumpTenth = jumpTenth;
 
 app.gestureActions = {
   none: { label: () => 'Nothing' },
-  play: { group: 'Play', label: () => 'Play', run: () => { P.play(); return 'Playing'; } },
+  play: { group: 'Play', label: () => 'Play', run: () => { if (P.playing()) return 'Already playing'; P.play(); return 'Playing'; } },
   pause: { group: 'Play', label: () => 'Pause', run: () => { P.pause(); return 'Paused'; } },
   toggle: { group: 'Play', label: () => 'Play / pause', run: () => (P.playing() ? (P.pause(), 'Paused') : (P.play(), 'Playing')) },
   speed: { group: 'Play', label: () => 'Next speed', run: speedStep },
@@ -607,6 +625,8 @@ view.on('edit-text', (id, x, y) => textPopover(id, x, y));
 
 // ------------------------------------------------------------- toolbar
 const fx = initFx(app);
+fxPanel = fx;
+initWheel(); // the mouse wheel on any slider
 app.licks = initLicks(app, { media: mediaSnap, selection: () => view.sel, open: openLick });
 app.openFx = (page) => fx.open(page);
 initStems(app);
@@ -838,15 +858,19 @@ function closeDrawer() { drawer.classList.remove('open'); drawer.setAttribute('a
 $('#openSettings').addEventListener('click', openDrawer);
 $('#closeSettings').addEventListener('click', closeDrawer);
 scrim.addEventListener('click', closeDrawer);
-// Esc goes back to the track screen from anywhere: Settings closes, the Footswitches page gives way. Whatever took the
-// Esc first keeps it: a menu, a dialog, a field being typed in, a name being edited, a key being set.
+// Esc goes back to the plain track screen from anywhere: Settings closes, the Footswitches page gives way, the Fx and
+// Licc panels close. Whatever took the Esc first keeps it: a menu, a dialog, a field being typed in, a name being
+// edited, a key being set.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || keys.waiting || e.ctrlKey || e.metaKey || e.altKey) return;
   if (document.querySelector('dialog[open]')) return;
   if (e.target.closest && e.target.closest('textarea, [contenteditable]:not([contenteditable=false]), input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file])')) return;
+  if (app.pop.open) { app.pop.close(); e.preventDefault(); return; } // a menu over a panel: this Esc closes only the menu
   let did = false;
   if (drawer.classList.contains('open')) { closeDrawer(); if (drawer.contains(document.activeElement)) document.activeElement.blur(); did = true; }
   if (S.tab !== 'track') { setTab('track'); did = true; }
+  if (fx.isOpen) { fx.close(); did = true; }
+  if (app.licks.isOpen) { app.licks.close(); did = true; }
   if (did) e.preventDefault();
 });
 function bindSettings() {

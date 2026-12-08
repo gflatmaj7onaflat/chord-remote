@@ -196,6 +196,7 @@
     glissSpan: 3,           // semitones a glissando must cover (3 = a minor third)
     glissMaxMs: 500,        // ...within this time
     glissMaxDwellMs: 80,    // stopping longer than this mid-slide = separate notes, not a gliss
+    glissMaxStep: 1.2,      // semitones the pitch may move in one 21 ms frame: a slide glides (a fret every 20 ms is about the limit), a new note a third away blurs across in two frames of 1.3 or more
     gateDb: null,           // null = automatic noise gate
     noiseRefDb: null,       // measured hands-off noise level (see calibrate); the auto gate stays above it
     enabled: { aug: true, sus: true, dim: true, cluster: true, glissUp: true, glissDown: true },
@@ -957,27 +958,30 @@
     // Works in "upward" coordinates: y = +midi for glissUp, -midi for glissDown.
     _track(s, y, t, conf) {
       const o = this.opts;
-      const rebase = () => { s.anchorY = y; s.anchorT = t; s.peakY = y; s.dwellY = y; s.dwellT = t; s.lastY = y; s.n = 0; s.conf = 0; };
+      const rebase = () => { s.anchorY = y; s.anchorT = t; s.peakY = y; s.dwellY = y; s.dwellT = t; s.lastY = y; s.n = 0; s.conf = 0; s.maxStep = 0; };
       if (s.anchorY === null) { rebase(); s.done = false; return null; }
       const step = Math.abs(y - s.lastY);
       s.lastY = y;
       if (step > 2.4) { rebase(); return null; }                                // jumped: separate notes, not a slide
       if (y <= s.anchorY + 0.35) {              // sitting on (or below) the starting note
         if (y < s.anchorY) s.anchorY = y;
-        s.anchorT = t; s.peakY = y; s.dwellY = y; s.dwellT = t; s.n = 0; s.conf = 0;
+        s.anchorT = t; s.peakY = y; s.dwellY = y; s.dwellT = t; s.n = 0; s.conf = 0; s.maxStep = 0;
         return null;
       }
-      s.n++; s.conf += conf;
+      s.n++; s.conf += conf; s.maxStep = Math.max(s.maxStep, step);
       if (y > s.peakY) s.peakY = y;
       if (s.peakY - y > 1.2) { rebase(); return null; }                       // turned around
       if (Math.abs(y - s.dwellY) >= 0.6) { s.dwellY = y; s.dwellT = t; }
       else if (t - s.dwellT > o.glissMaxDwellMs / 1000) { rebase(); return null; }   // parked on a note
       const span = y - s.anchorY, dt = t - s.anchorT;
-      // a real slide passes through the pitches in between, over several confident frames
+      // a real slide passes through the pitches in between, over several confident frames, a fret or so a frame
+      // (a fast hammer-on, or a new note plucked a third away, is smeared by the pitch window across two frames
+      // of 1.3 semitones or more, and that once passed for a slide)
       // ...and starts within 0.8 s of its pluck (a later pitch change is a new note struck over the old one)
       const on = this.onset;
       const freshStart = on && s.anchorT - on.t <= 0.8;
-      if (!s.done && freshStart && span >= o.glissSpan - 0.4 && dt <= o.glissMaxMs / 1000 && s.n >= 2 && s.conf / s.n >= 0.78) {
+      const glides = s.maxStep <= o.glissMaxStep;
+      if (!s.done && freshStart && glides && span >= o.glissSpan - 0.4 && dt <= o.glissMaxMs / 1000 && s.n >= 2 && s.conf / s.n >= 0.78) {
         s.done = true; return { span, ms: dt * 1000 };
       }
       return null;

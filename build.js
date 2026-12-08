@@ -43,7 +43,7 @@ for (const f of fs.readdirSync(here('src/fonts'))) fs.copyFileSync(here('src/fon
 fs.mkdirSync(path.join(out, 'pedals'), { recursive: true });
 const pedalArt = fs.readdirSync(here('src/pedals')).filter((f) => f.endsWith('.webp')).sort(); // tools/render_pedals.py
 for (const f of pedalArt) fs.copyFileSync(here('src/pedals', f), path.join(out, 'pedals', f));
-for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) fs.copyFileSync(here('src/pwa', f), path.join(out, f));
+for (const f of ['manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) fs.copyFileSync(here('src/pwa', f), path.join(out, f));
 
 const hash = crypto.createHash('sha1');
 for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest', ...pedalArt.map((f) => 'pedals/' + f)]) hash.update(fs.readFileSync(path.join(out, f)));

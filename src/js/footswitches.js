@@ -253,6 +253,7 @@ export function initFootswitches(app) {
     const src = ctx.createMediaStreamSource(stream);
     const sink = ctx.createGain(); sink.gain.value = 0; sink.connect(ctx.destination);
     const onBlock = (l, r) => {
+      if (audio.ctx !== ctx) return; // a block still on its way from an input that has since been stopped or swapped
       audio.lvl.L = 0.7 * audio.lvl.L + 0.3 * rmsDb(l); audio.lvl.R = 0.7 * audio.lvl.R + 0.3 * rmsDb(r);
       let x = l;
       if (S.channel === 'R') x = r;

@@ -36,7 +36,7 @@ export class Player extends Emitter {
   }
 
   play() {
-    if (!this.has()) return;
+    if (!this.has() || this.playing()) return; // already playing: nothing moves
     const d = this.duration(), t = this.time();
     if (this.loop && (t < this.loop.a - 0.02 || t >= this.loop.b - 0.02)) this.b.seek(this.loop.a);
     else if (d && t >= d - 0.05) this.b.seek(0);
