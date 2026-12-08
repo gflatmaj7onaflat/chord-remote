@@ -109,6 +109,11 @@ async def main():
             check(bad == [None, None], 'only audio and video files, by full path', bad)
             bad = await page.evaluate('async () => window.chordRemoteDesktop.saveAudio("not audio", { auto: true })')
             check(bad is None, 'saving audio only accepts audio bytes', bad)
+            # the pedals are renders: served as WebP, and they decode
+            art = await page.evaluate('''async () => Promise.all(['tuner', 'tuner-down', 'looper', 'looper-down', 'looper-led-violet', 'looper-led-red'].map(async (f) => {
+              const r = await fetch(`/pedals/${f}.webp`); const im = new Image(); im.src = URL.createObjectURL(await r.blob()); await im.decode();
+              return [r.headers.get('content-type'), im.naturalWidth]; }))''')
+            check(all(t == 'image/webp' and w > 100 for t, w in art), 'the pedal renders are served as WebP and decode', art)
             check(not errors, 'no page errors' + ('' if not errors else ': ' + '; '.join(errors[:3])))
             await browser.close()
     finally:

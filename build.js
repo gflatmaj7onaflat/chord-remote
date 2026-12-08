@@ -40,10 +40,13 @@ const stretchDir = here('node_modules/signalsmith-stretch');
 fs.writeFileSync(path.join(out, 'vendor/SignalsmithStretch.js'), patchStretch(fs.readFileSync(path.join(stretchDir, 'SignalsmithStretch.js'), 'utf8')));
 fs.copyFileSync(here('src/vendor/SignalsmithStretch-LICENSE.txt'), path.join(out, 'vendor/SignalsmithStretch-LICENSE.txt'));
 for (const f of fs.readdirSync(here('src/fonts'))) fs.copyFileSync(here('src/fonts', f), path.join(out, 'fonts', f));
+fs.mkdirSync(path.join(out, 'pedals'), { recursive: true });
+const pedalArt = fs.readdirSync(here('src/pedals')).filter((f) => f.endsWith('.webp')).sort(); // tools/render_pedals.py
+for (const f of pedalArt) fs.copyFileSync(here('src/pedals', f), path.join(out, 'pedals', f));
 for (const f of ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) fs.copyFileSync(here('src/pwa', f), path.join(out, f));
 
 const hash = crypto.createHash('sha1');
-for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest']) hash.update(fs.readFileSync(path.join(out, f)));
+for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest', ...pedalArt.map((f) => 'pedals/' + f)]) hash.update(fs.readFileSync(path.join(out, f)));
 const version = hash.digest('hex').slice(0, 10);
 fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(here('src/pwa/sw.js'), 'utf8').replace('__VERSION__', version));
 const kb = (f) => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
