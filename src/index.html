@@ -344,24 +344,33 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
 </dialog>
 
 <div class="pedal-tray" id="pedals" hidden>
+  <!-- two stompboxes from one line (styled in app.css): the body is the enclosure, the caption under it holds what a real pedal wouldn't have -->
   <section class="pedal tuner-pd" id="tunerPedal" hidden aria-label="Tuner pedal">
-    <button type="button" class="pd-close" id="tpClose" aria-label="Put the tuner away" title="Put it away">×</button>
-    <div class="tp-screen" aria-live="off">
-      <div class="tp-mono" id="tpMono"><div class="tp-read"><span class="tp-note" id="tpNote">–</span><span class="tp-oct" id="tpOct"></span></div><div class="tp-needle" id="tpNeedle" aria-hidden="true"></div><span class="tp-cents num" id="tpCents"></span></div>
-      <div class="tp-poly" id="tpPoly" hidden></div>
+    <div class="pd-body">
+      <i class="pd-dc" aria-hidden="true"></i><i class="pd-jack in" aria-hidden="true"></i><i class="pd-jack out" aria-hidden="true"></i>
+      <button type="button" class="pd-close" id="tpClose" aria-label="Put the tuner away" title="Put it away">×</button>
+      <div class="tp-screen" aria-live="off">
+        <div class="tp-mono" id="tpMono"><div class="tp-read"><span class="tp-note" id="tpNote">–</span><span class="tp-oct" id="tpOct"></span></div><div class="tp-needle" id="tpNeedle" aria-hidden="true"></div><span class="tp-cents num" id="tpCents"></span></div>
+        <div class="tp-poly" id="tpPoly" hidden></div>
+      </div>
+      <div class="pd-name">Tuner</div>
+      <button type="button" class="pd-switch" id="tpSwitch" aria-label="Tuner footswitch: put it away"></button>
+      <span class="pd-mark" aria-hidden="true">Chord Feature</span>
     </div>
-    <div class="tp-row"><select id="tpStrings" aria-label="Strings for strum tuning"></select><span class="tp-ref num" id="tpRef" title="The tuning reference (Footswitches, Detection)">A 440</span></div>
-    <div class="pd-name">Tuner</div>
-    <button type="button" class="pd-switch" id="tpSwitch" aria-label="Tuner footswitch: put it away"></button>
+    <div class="pd-caption"><select id="tpStrings" aria-label="Strings for strum tuning"></select><span class="tp-ref num" id="tpRef" title="The tuning reference (Footswitches, Detection)">A 440</span></div>
   </section>
   <section class="pedal looper-pd" id="looperPedal" hidden aria-label="Looper pedal" data-mode="empty">
-    <button type="button" class="pd-close" id="lpClose" aria-label="Put the looper away" title="Put it away">×</button>
-    <span class="pd-led" id="lpLed" aria-hidden="true"></span>
-    <div class="knob" id="lpKnob" role="slider" tabindex="0" aria-label="Loop level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span></span></div>
-    <span class="pd-knob-label">Loop level</span>
-    <div class="pd-name">Looper</div>
-    <button type="button" class="pd-switch" id="lpSwitch" aria-label="Looper footswitch (Space)"></button>
-    <p class="pd-status" id="lpStatus" aria-live="polite">Space records</p>
+    <div class="pd-body">
+      <i class="pd-dc" aria-hidden="true"></i><i class="pd-jack in" aria-hidden="true"></i><i class="pd-jack out" aria-hidden="true"></i>
+      <button type="button" class="pd-close" id="lpClose" aria-label="Put the looper away" title="Put it away">×</button>
+      <span class="pd-led" id="lpLed" aria-hidden="true"></span>
+      <div class="pd-knob"><svg class="pd-scale" viewBox="0 0 64 64" aria-hidden="true"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="12.8" y1="51.2" x2="10.1" y2="53.9"/><line x1="5.2" y1="40.7" x2="2.5" y2="41.6"/><line x1="4.1" y1="27.6" x2="1.4" y2="27.2"/><line x1="9.2" y1="15.4" x2="6.9" y2="13.8"/><line x1="19.2" y1="6.9" x2="17.9" y2="4.4"/><line x1="32.0" y1="4.8" x2="32.0" y2="1.0"/><line x1="44.8" y1="6.9" x2="46.1" y2="4.4"/><line x1="54.8" y1="15.4" x2="57.1" y2="13.8"/><line x1="59.9" y1="27.6" x2="62.6" y2="27.2"/><line x1="58.8" y1="40.7" x2="61.5" y2="41.6"/><line x1="51.2" y1="51.2" x2="53.9" y2="53.9"/></g></svg><div class="knob" id="lpKnob" role="slider" tabindex="0" aria-label="Loop level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span></span></div></div>
+      <span class="pd-legend" aria-hidden="true">Level</span>
+      <div class="pd-name">Looper</div>
+      <button type="button" class="pd-switch" id="lpSwitch" aria-label="Looper footswitch (Space)"></button>
+      <span class="pd-mark" aria-hidden="true">Chord Feature</span>
+    </div>
+    <p class="pd-caption" id="lpStatus" aria-live="polite">Space records</p>
   </section>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"><b></b><span></span></div>
