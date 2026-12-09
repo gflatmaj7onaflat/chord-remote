@@ -66,23 +66,26 @@ input[type=text]::placeholder { color: var(--ink-dim); opacity: .8; }
 input[type=range] { accent-color: var(--led); }
 .linkish { min-height: 0; padding: 0; border: 0; background: none; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font: inherit; font-weight: 600; }
 
-/* header */
+/* header: one row. Nothing in it shrinks but the link field; as the window narrows the gaps tighten, the Install
+   app button steps out (the browser's own install button is still there), and under 960 px the gesture light keeps
+   its light and drops its words (its tooltip still says what it's doing). Only a phone-narrow window wraps */
 .top {
-  display: flex; align-items: center; gap: 10px 32px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 10px 32px; flex-wrap: nowrap;
   padding: 11px 24px; border-bottom: 1px solid var(--coat-edge); flex: none;
 }
-/* nothing in the bar shrinks but the link field: the buttons always fit their words. When even a short link field
-   won't fit on one row, the last group goes to a second row instead of anything overlapping */
 .top > * { flex-shrink: 0; }
 .top-grp { display: flex; align-items: center; gap: 10px; }
 .top-end { margin-left: auto; gap: 14px; }
-.brand { font-weight: 800; font-stretch: 75%; font-size: 22px; line-height: 1; }
 .tabs { display: inline-flex; gap: 2px; padding: 3px; background: var(--coat-deep); border-radius: 8px; border: 1px solid var(--coat-edge); }
 .tabs button { border: 0; background: transparent; min-height: 30px; padding: 3px 14px; border-radius: 5px; color: var(--ink-dim); }
 .tabs button[aria-selected=true] { background: var(--ink); color: var(--coat-deep); }
-.src { display: flex; gap: 10px; align-items: center; flex: 1 1 250px; min-width: min-content; max-width: 470px; }
+.src { display: flex; gap: 10px; align-items: center; flex: 0 1 470px; min-width: min-content; }
 .src > .btn, .src > button { flex: none; }
-.src input[type=text] { flex: 1; min-width: 90px; }
+.src input[type=text] { flex: 1 1 0; width: 0; min-width: 70px; }
+@media (max-width: 1180px) { .top { column-gap: 20px; padding-inline: 18px; } #install { display: none; } }
+@media (max-width: 1040px) { .top { column-gap: 14px; padding-inline: 14px; } .tabs button { padding-inline: 10px; } }
+@media (max-width: 960px) { .gled #gledText { display: none; } .gled { padding-inline: 10px; } }
+@media (max-width: 780px) { .top { flex-wrap: wrap; } .src { order: 3; flex-basis: 100%; } } /* the link gets a row of its own */
 .gled { gap: 8px; padding: 6px 12px 6px 10px; }
 .gled .led { width: 10px; height: 10px; }
 .gled.on .led { background: color-mix(in srgb, var(--led) 50%, var(--led-off)); }
@@ -431,7 +434,6 @@ label.lab select { width: 100%; }
 @media (max-width: 900px) {
   .board { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 18px; }
   .sw:nth-child(3n) { border-right: 0; }
-  .src { order: 3; flex-basis: 100%; }
   .sb-right { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {

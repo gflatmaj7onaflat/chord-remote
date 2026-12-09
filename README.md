@@ -23,7 +23,7 @@ The desktop app keeps its own settings, taught voicings and per-recording work, 
 
 (or `node build.js`, then `python3 -m http.server 8000` here and open `http://localhost:8000/app/`). It has to come from localhost: YouTube refuses to embed in pages opened as files, and installing needs it too. Opening `app/index.html` straight from disk works for video files only.
 
-**Install it as a web app.** With the page open from `serve.sh`, click **Install app** in the header (or the install icon at the right end of Chromium's address bar). Chord Feature then gets its own window and an entry in your app launcher. It keeps a copy of itself, so after that it starts without `serve.sh` running; you only need the server again to update. Keep port 8000: settings are stored per address, so a different port starts from defaults.
+**Install it as a web app.** With the page open from `serve.sh`, click **Install app** in the header (in a window narrower than about 1180 px it makes room for the rest of the bar, so use the install icon at the right end of Chromium's address bar instead). Chord Feature then gets its own window and an entry in your app launcher. It keeps a copy of itself, so after that it starts without `serve.sh` running; you only need the server again to update. Keep port 8000: settings are stored per address, so a different port starts from defaults.
 
 ## The track screen
 
@@ -61,7 +61,7 @@ The **looper** works like TC Electronic's small Ditto Looper, and while it's out
 
 ## Footswitches
 
-The **Footswitches** tab sets up the gestures: input, level and noise gate, a tuner, what sets off each switch and what it does, detection settings and your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires; click it to start or stop listening from any screen.
+The **Footswitches** tab sets up the gestures: input, level and noise gate, a tuner, what sets off each switch and what it does, detection settings and your own voicings. The gestures keep working while you're on the track screen, and the light in the header shows when one fires; click it to start or stop listening from any screen. In a window narrower than 960 px the light drops its words to keep the bar on one row (hover it to see what it's doing).
 
 ### First start
 
@@ -164,6 +164,7 @@ python3 test/gestures_ui_e2e.py   # choosing triggers, the tuner (fake microphon
                               # descriptions in Chrome; makes e2e/tuner.wav with test/make-tuner-wav.js if missing
 python3 test/pedals_e2e.py    # Licc, the new footswitch actions, the looper on Space and the tuner pedal on a
                               # strummed five-string (e2e/strum.wav, made by test/make-strum-wav.js if missing)
+python3 test/topbar_e2e.py    # the top bar stays one row from 1440 px down to 800, every word inside its button
 xvfb-run python3 test/desktop_e2e.py   # the packaged Linux app: fake microphone, local test video, single window
 npm run test:stems            # stem separation's STFT, chunking and weight reading
 npm run test:triggers         # other chords as switch triggers, on synthetic bass and guitar (about 8 min)

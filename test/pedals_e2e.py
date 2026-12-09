@@ -248,7 +248,7 @@ async def main():
             await page.wait_for_timeout(200)
             check(not await page.is_visible('#tunerPedal') and await page.text_content('#gledText') != 'Tuning', 'the action puts it away and gestures come back', r)
 
-            print('Esc on the panels, Play while playing, the wheel, effects kept per track, the header')
+            print('Esc on the panels, Play while playing, the wheel, effects kept per track')  # the top bar: test/topbar_e2e.py
             C = 'window.__chordRemote'
             await page.click('#openFx')
             await page.wait_for_timeout(200)
@@ -332,14 +332,6 @@ async def main():
             check(back == mine == ['song.wav', 75, 2, 80, True], 'and the first one comes back with its own speed, pitch, volume and EQ', (mine, back))
             await setfx("set('fxSpeed', 100); set('fxSemis', 0); set('fxVol', 100);")
             await page.evaluate(f"() => {{ const c = {C}; c.app.fxState.eq.gains.fill(0); c.app.applyEffects(); }}")
-
-            for w in (1440, 1100, 1000):
-                await page.set_viewport_size({'width': w, 'height': 900})
-                await page.wait_for_timeout(250)
-                spill = await page.evaluate("() => [...document.querySelectorAll('#srcForm .btn, #srcForm button')].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent.trim())")
-                check(not spill, f'at {w} px Open… and Load hold their words', spill)
-            await page.set_viewport_size({'width': 1440, 'height': 900})
-            await page.wait_for_timeout(250)
 
             print('chord readout')
             # 8.2-11.6 s reads Dm(add9)/A with three alternatives: in PP Kyoto the name used to wrap and
