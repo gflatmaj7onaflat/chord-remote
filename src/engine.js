@@ -11,6 +11,8 @@
  *
  * Pipeline per hop (~21 ms):
  *   level + onset  -> RMS in dBFS, adaptive noise gate, energy-rise onsets
+ *   new notes      -> spectral bins that rise well above anything they held in the last quarter second: a
+ *                     note struck after the strum is over, however softly, so it can't make a chord with it
  *   pitch          -> YIN (FFT-based difference function) for the glissando tracker
  *   chroma         -> Hann-windowed FFT, peak picking with parabolic interpolation,
  *                     dB-weighted pitch-class profile
@@ -19,7 +21,7 @@
  *                     fires when it beats everything a player normally plays. Which chord
  *                     kinds are commands is an option (opts.commands); any of the decoys
  *                     can be made one, and the rest stay decoys
- *   gating         -> one command per pick/strum, optional silence before it,
+ *   gating         -> one command per pick/strum, its notes struck together, optional silence before it,
  *                     chord must hold, global cooldown
  *
  * No dependencies. Browser: window.ChordRemoteEngine. Node: require('./engine.js').
@@ -193,6 +195,9 @@
     holdMs: 100,            // chord must stay recognised this long
     quietMs: 150,           // silence required right before a gesture (0 = off)
     cooldownMs: 300,
+    strumGapMs: 70,         // a strum's strings follow each other within this long; a note struck later was played on its own
+    newNoteDb: 9,           // a spectral bin this far above anything it held in the last 250 ms is a new note's...
+    newNoteBins: 3,         // ...and it takes this many such bins at once
     glissSpan: 3,           // semitones a glissando must cover (3 = a minor third)
     glissMaxMs: 500,        // ...within this time
     glissMaxDwellMs: 80,    // stopping longer than this mid-slide = separate notes, not a gliss
@@ -283,7 +288,7 @@
       this.pitchRange = bass ? [28, 650] : [70, 1400];
       this.chromaRange = bass ? [30, 2500] : [70, 5000];
       this.noteRange = bass ? [23, 67] : [38, 88];      // candidate fundamentals (MIDI)
-      this.ringN = Math.max(this.chordN, this.pitchN);
+      this.ringN = Math.max(this.chordN, this.pitchN, 2048 * sc);
       this.ring = new Float32Array(this.ringN);
       this.w = 0;
       this.sinceHop = 0;
@@ -295,6 +300,15 @@
       this.win = hann(this.chordN);
       this.magDb = new Float64Array(this.chordN / 2 + 1);
       this.pkF = new Float64Array(400); this.pkA = new Float64Array(400); this.pkR = new Float64Array(400);
+
+      // new-note detector: a short spectrum every hop, 150 Hz to 5 kHz, against its last 12 hops (~250 ms)
+      this.nvN = 2048 * sc;
+      this.fftN = makeFFT(this.nvN);
+      this.nvWin = hann(this.nvN);
+      this.nvRe = new Float64Array(this.nvN); this.nvIm = new Float64Array(this.nvN);
+      this.nvK0 = Math.floor(150 * this.nvN / sr); this.nvK1 = Math.ceil(5000 * this.nvN / sr);
+      this.nvHist = Array.from({ length: 12 }, () => new Float64Array(this.nvK1 - this.nvK0 + 1).fill(-200));
+      this.nvCur = new Float64Array(this.nvK1 - this.nvK0 + 1);
 
       const N = this.pitchN;
       this.fftP = makeFFT(N);
@@ -323,6 +337,7 @@
       this.noteArm = null;
       this.lastChord = null;
       this.motion = [];
+      if (this.nvHist) { for (const h of this.nvHist) h.fill(-200); this.nvAt = 0; }
       this._resetGliss();
       this.monitor = { t: 0, levelDb: -120, gateDb: -60, midi: null, chroma: null, chord: null, cmdScores: {}, candidate: null, holdFrac: 0, hint: null };
     }
@@ -390,13 +405,26 @@
       if (loud && (db - prevMax >= 4.5 || attack) && t - this.lastOnsetT > 0.08) {
         const prev = this.onset;
         if (!(prev && !prev.fired && t - prev.t < 0.2)) {
-          this.onset = { t, preQuiet: this.quietRun, fired: false, id: ++this.onsetCount };
+          this.onset = { t, preQuiet: this.quietRun, fired: false, id: ++this.onsetCount, lastNew: t, lateAt: null };
           this._resetGliss();
           this.motion = [];
           events.push({ type: 'onset', t, preQuietMs: Math.round(this.quietRun * 1000) });
         }
         this.lastOnsetT = t;
       }
+      // a note struck after the strum: the strings of a strum follow each other within strumGapMs, so a note that
+      // turns up later than that after the last of them was played on its own, and can't make a chord with what's
+      // ringing. While the window still holds the pluck's click nothing can be told apart: that much counts as
+      // the strum, and its strings are judged from there.
+      const on1 = this.onset, clickSec = this.nvN / this.sr - 1e-6;
+      const click = !!on1 && t - on1.t < clickSec;
+      const fresh = this._newNotes(loud, click);
+      if (on1 && !on1.fired && on1.lateAt == null && !click && fresh >= o.newNoteBins) {
+        if (t - Math.max(on1.lastNew, on1.t + clickSec) <= o.strumGapMs / 1000) on1.lastNew = t;
+        else on1.lateAt = t;
+      }
+      this.monitor.newBins = fresh;
+
       // energy trend over 2-hop blocks (~43 ms): a single hop holds only about one cycle of a low bass note,
       // so hop-to-hop levels wobble by a few dB even while a note simply decays
       const eh = this.eHist; eh.unshift(e / hopN + 1e-15); eh.length = 4;
@@ -430,6 +458,34 @@
       this.noiseRef = p90;
       this.opts.noiseRefDb = p90;
       events.push({ type: 'calibrated', t, noiseDb: +p90.toFixed(1) });
+    }
+
+    // --------------------------------------------------------- new notes
+    // How many spectral bins (150 Hz-5 kHz) just rose newNoteDb above anything they held in the last 12 hops:
+    // the partials of a note that has only now been struck. A ringing note only fades, and two close notes
+    // beating rise and fall within what the bins have already held.
+    _newNotes(loud, keepOut) {
+      const N = this.nvN, re = this.nvRe, im = this.nvIm, cur = this.nvCur, k0 = this.nvK0, n = cur.length;
+      this._latest(re, N, this.nvWin);
+      im.fill(0);
+      this.fftN.forward(re, im);
+      let mx = -200;
+      for (let j = 0; j < n; j++) { const k = k0 + j, v = 10 * Math.log10(re[k] * re[k] + im[k] * im[k] + 1e-20); cur[j] = v; if (v > mx) mx = v; }
+      let cnt = 0;
+      if (loud) {
+        const H = this.nvHist, floor = mx - 45, need = this.opts.newNoteDb;
+        for (let j = 0; j < n; j++) {
+          const v = cur[j];
+          if (v < floor) continue;
+          let past = -200;
+          for (let h = 0; h < H.length; h++) if (H[h][j] > past) past = H[h][j];
+          if (v > past + need) cnt++;
+        }
+      }
+      // while the window still holds the pluck's click (broadband noise) it isn't remembered: it would hide
+      // the partials of a soft note struck soon after
+      if (!keepOut) { this.nvHist[this.nvAt].set(cur); this.nvAt = (this.nvAt + 1) % this.nvHist.length; }
+      return cnt;
     }
 
     // ------------------------------------------------------------- pitch
@@ -876,6 +932,7 @@
       // a clear energy jump; don't let it inherit the first pluck's silence
       if (!on || on.stale || t - on.t > 0.65) { m.hint = 'not a fresh strum'; return; }
       if (on.preQuiet * 1000 < o.quietMs) { m.hint = 'mute the strings first'; return; }
+      if (on.lateAt != null) { m.hint = 'not struck together'; return; }
       const hold = o.holdMs / 1000;
       let n = 0, k = 0;
       for (const v of this.votes) if (v.t > t - hold) { n++; if (v.cls === cls) k++; }

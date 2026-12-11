@@ -27,10 +27,25 @@ export function initSpectrum(app) {
   // guessed notes are spelled the way the chord is written (G♯ in E major)
   const spelled = (m) => { const names = result && result.chords.length ? result.chords[0].spell : PC; return names[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1); };
 
+  // What the pane reads: while playing, the half second just heard; after a stop, still that half second (a
+  // loop's selection read whole would add the notes of every other bar in it); a selection just made, until
+  // it plays, whole; otherwise the half second from the playhead on
+  let heldAt = null, freshSel = !!app.view.sel;
+  P.on('state', () => { if (P.playing()) { heldAt = null; freshSel = false; } else heldAt = P.time(); });
+  app.on('selection', () => { heldAt = null; freshSel = !!app.view.sel; });
+  function heard(t) {
+    const L = P.loop;
+    if (L && t >= L.a && t - 0.5 < L.a) {
+      if (t - L.a >= 0.2) return [L.a, t];         // the loop's start, not what lies before it and was never heard
+      return [Math.max(L.a, L.b - 0.5), L.b];       // it has only just wrapped: its end is what's still ringing
+    }
+    return [Math.max(0, t - 0.5), t];
+  }
   function region() {
     const t = P.time(), sel = app.view.sel;
-    if (P.playing()) return { t0: Math.max(0, t - 0.5), t1: t, label: 'while playing: the last half second', live: true };
-    if (sel) {
+    if (P.playing()) { const [t0, t1] = heard(t); return { t0, t1, label: 'while playing: the last half second', live: true }; }
+    if (heldAt != null && Math.abs(t - heldAt) < 1e-3) { const [t0, t1] = heard(t); return { t0, t1, label: 'the last half second before the stop' }; }
+    if (sel && freshSel) {
       const len = sel.b - sel.a;
       return len <= 12 ? { t0: sel.a, t1: sel.b, label: `the selection (${len.toFixed(2)} s)` } : { t0: sel.a, t1: sel.a + 12, label: 'the first 12 s of the selection' };
     }

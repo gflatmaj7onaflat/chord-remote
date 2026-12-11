@@ -479,6 +479,7 @@ export function initFootswitches(app) {
   const HINTS = {
     'mute the strings first': (g) => `Heard ${g}. Mute the strings for a moment first, then strum it.`,
     'not a fresh strum': (g) => `Heard ${g} still ringing. Strum it fresh to trigger.`,
+    'not struck together': (g) => `Heard ${g}, but its notes came one after another. Strike them together.`,
     unmapped: (g) => `Heard ${g}, but it isn’t mapped to anything.`,
     sent: () => 'Done. Mute the strings before the next gesture.',
   };
