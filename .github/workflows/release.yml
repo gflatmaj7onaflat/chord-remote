@@ -1,17 +1,16 @@
 # Builds the desktop app for Linux, Windows and macOS.
 # Push a tag like v0.2.0 to build and publish a release (or run it on a tag: gh workflow run release.yml
-# --ref v0.2.0). "Run workflow" on a branch builds without publishing; the files are attached to the run
-# for a week. A tagged run keeps them only a day, since the release has them: workflow artifacts count
-# against the account's Actions storage, release files don't.
+# --ref v0.2.0). Each build attaches its own files to the release, so nothing passes through workflow
+# artifacts: those count against the account's Actions storage, and once that's full no artifact can be
+# uploaded for days (release files don't count). A build that fails can be re-run on its own and adds its
+# file to the same release, so a stuck macOS runner doesn't hold back Linux and Windows.
+# "Run workflow" on a branch builds without publishing; the files are attached to the run for a week.
 name: Desktop builds
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
-
-env:
-  KEEP_DAYS: ${{ startsWith(github.ref, 'refs/tags/v') && 1 || 7 }}
 
 jobs:
   build:
@@ -20,10 +19,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-latest, target: --linux }
-          - { name: Windows, os: windows-latest, target: --win }
-          - { name: macOS, os: macos-latest, target: --mac }
+          - { name: Linux, os: ubuntu-latest, target: --linux, files: 'dist/*.pacman dist/*.AppImage' }
+          - { name: Windows, os: windows-latest, target: --win, files: 'dist/*.exe' }
+          - { name: macOS, os: macos-latest, target: --mac, files: 'dist/*.dmg' }
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -36,41 +37,33 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx electron-builder ${{ matrix.target }} --publish never
-      # one artifact per package, so a run's downloads stay small (the pacman package is its own)
-      - if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v7
-        with: { name: chord-feature-linux-pacman, path: dist/*.pacman, if-no-files-found: error, retention-days: "${{ env.KEEP_DAYS }}" }
-      - if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v7
-        with: { name: chord-feature-linux-AppImage, path: dist/*.AppImage, if-no-files-found: error, retention-days: "${{ env.KEEP_DAYS }}" }
-      - if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
-        with: { name: chord-feature-windows, path: dist/*.exe, if-no-files-found: error, retention-days: "${{ env.KEEP_DAYS }}" }
-      - if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v7
-        with: { name: chord-feature-macos, path: dist/*.dmg, if-no-files-found: error, retention-days: "${{ env.KEEP_DAYS }}" }
 
-  release:
-    # publish whatever built: a stuck or failed macOS runner shouldn't hold back Linux and Windows
-    # (re-run the failed job later and its file is added to the same release)
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Publish
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          FILES: ${{ matrix.files }}
         run: |
           ls -la dist
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Chord Feature $TAG" --generate-notes
-          fi
+          # the three builds finish in any order: whichever gets here first makes the release (if another
+          # made it a moment earlier, creating fails and the last check finds it)
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Chord Feature $TAG" --generate-notes ||
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" $FILES --clobber --repo "$GITHUB_REPOSITORY"
+
+      # a branch build keeps its files on the run instead, one download per package
+      - if: runner.os == 'Linux' && !startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with: { name: chord-feature-linux-pacman, path: dist/*.pacman, if-no-files-found: error, retention-days: 7 }
+      - if: runner.os == 'Linux' && !startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with: { name: chord-feature-linux-AppImage, path: dist/*.AppImage, if-no-files-found: error, retention-days: 7 }
+      - if: runner.os == 'Windows' && !startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with: { name: chord-feature-windows, path: dist/*.exe, if-no-files-found: error, retention-days: 7 }
+      - if: runner.os == 'macOS' && !startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with: { name: chord-feature-macos, path: dist/*.dmg, if-no-files-found: error, retention-days: 7 }
