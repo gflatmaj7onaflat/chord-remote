@@ -181,6 +181,22 @@ async def main():
             await page.wait_for_timeout(300)
             check(await page.evaluate('() => window.__chordRemote.doc.markers.length') <= len(ms), 'undo is available after reopening')
 
+            print('a video, in a smaller window')
+            # the waveform used to spill over the Score pane's buttons once a video took its share of a short window
+            check(await open_file(page, E2E('song.mp4')), 'opens a video file')
+            for h, spec in ((640, False), (727, True)):
+                await page.set_viewport_size({'width': 1243, 'height': h})
+                if await page.evaluate("() => document.querySelector('#spec').hidden") == spec: await page.click('#tSpec')
+                await page.wait_for_timeout(400)
+                reach = await page.evaluate('''() => ['#scGo', '#scBars', '#scInstr', '#scExport', '#statusbar'].map((s) => { const el = document.querySelector(s), b = el.getBoundingClientRect();
+                    const h = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return h === el || el.contains(h); })''')
+                sizes = await page.evaluate('''() => ['#work', '#videobox', '#wave', '#scView'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().height))''')
+                check(all(reach) and sizes[1] + 7 + sizes[2] <= sizes[0] + 1, f'video and score{" and spectrum" if spec else ""} in 1243×{h}: every control reachable, the waveform fits', f'{reach}, work/video/wave/score {sizes}')
+            await page.click('#scGo')
+            took = await wait_for(page, '!T.job && !!T.score || /Couldn/.test(document.querySelector("#scStatus").textContent)', 180)
+            n = await T(page, 'T.notes ? T.notes.length : 0')
+            check(took is not None and n > 20, 'a video file transcribes (bars found first)', f'{n} notes in {took and round(took)} s')
+
             check(not errors, 'no page errors', errors[:4])
             await b.close()
     finally:

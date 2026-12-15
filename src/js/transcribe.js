@@ -38,8 +38,28 @@ export function initTranscribe(app) {
   const view = initScoreView(app, {
     view: $('#scView'), sheet: $('#scSheet'), head: $('#scHead'),
     onSeek: (t) => { P.seek(t); app.emit('seeked'); },
-    onLayout: (h) => { $('#scView').style.height = clamp(Math.ceil(h) + 16, 110, 360) + 'px'; },
+    onLayout: (h) => { want = clamp(Math.ceil(h) + 16, 110, 360); fit(); },
   });
+
+  // The strip is as tall as the engraved score needs, but never so tall that the waveform (and the video,
+  // when there is one) is squeezed under the height it needs to be usable: in a short window the strip
+  // gives way and scrolls. (Squeezed below that, the waveform would spill over the panes under it.)
+  let want = 110;
+  const track = pane.parentElement, bar = pane.querySelector('.score-bar'), scView = $('#scView');
+  function fit() {
+    if (pane.hidden) return;
+    let used = bar.offsetHeight;
+    for (const el of track.children) {
+      if (el === pane || el.id === 'work' || el.hidden || getComputedStyle(el).position === 'fixed') continue;
+      used += el.offsetHeight;
+    }
+    const video = $('#videobox');
+    const workMin = 170 + (video && !video.hidden ? 67 : 0) + 10; // the waveform's and the video's own minimums
+    const h = Math.round(Math.max(56, Math.min(want, track.clientHeight - used - workMin)));
+    if (scView.style.height !== h + 'px') scView.style.height = h + 'px';
+  }
+  const ro = new ResizeObserver(() => fit());
+  for (const el of [track, bar, $('.toolbar'), $('#spec'), $('#videobox')]) if (el) ro.observe(el);
 
   // ------------------------------------------------------------ settings
   const instrSel = $('#scInstr'), keySel = $('#scKey'), fromSel = $('#scFrom');
@@ -295,7 +315,7 @@ export function initTranscribe(app) {
     say();
     app.view.dirty = true;
     if (T.score && !pane.hidden) view.show(T.score).catch((e) => { T.error = 'Couldn’t draw the score: ' + e.message; say(); });
-    else if (!T.score) view.clear();
+    else if (!T.score) { view.clear(); want = 110; fit(); }
     app.emit('transcription');
   }
   const rebuild = debounce(rebuildNow, 120);
@@ -378,7 +398,7 @@ export function initTranscribe(app) {
     S.showScore = !!on; app.save();
     pane.hidden = !on;
     $('#tScore').setAttribute('aria-pressed', String(!!on));
-    if (on) { showSettings(); if (T.score) view.show(T.score).catch(() => {}); else say(); }
+    if (on) { showSettings(); if (T.score) view.show(T.score).catch(() => {}); else say(); fit(); }
     app.view.dirty = true;
   }
   $('#tScore').addEventListener('click', () => setVisible(pane.hidden));
