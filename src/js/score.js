@@ -73,16 +73,164 @@ export function timeAt(grid, pos) {
   return b.bt[k] + f * (b.bt[k + 1] - b.bt[k]);
 }
 
+// ------------------------------------------------------------------ swing
+// Swung eighths are played long-short: the note between two beats comes late, at about two thirds of the
+// beat in triplet swing, three quarters in a hard shuffle. Written out literally that's triplets or dotted
+// rhythms, so a swung stretch is written the way charts write it: plain eighths under a Swing marking.
+// swingMap measures it: a beat whose notes between beats sit together (one note or one chord) is a sample
+// of where its off-beat falls, measured from the note on the beat to the note on the next in the same
+// line. A stretch swings where, over about eight bars, the samples' median is late and most of them sit
+// close to it (a straight tune's dotted rhythms and pushed notes sit late here and there, not together);
+// it reaches out to the first straight note either side, and changes shorter than four bars don't count.
+// quantize then writes each swung beat's off-beat where a straight one goes before reading the rhythm,
+// except in beats that hold something else between beats (a triplet's middle note, sixteenths), which keep
+// their own rhythm.
+export const SWING_FROM = 0.57; // a later off-beat than this swings (straight eighths: 0.5)
+const MIDDLE = [0.12, 0.88];
+
+/** Where the notes between beats fall, beat by beat: per beat, [{ f (the share of the beat), w (how loud) }]. */
+function middles(pos, nb) {
+  const per = Array.from({ length: nb }, () => []);
+  // the notes on each beat
+  const heads = Array.from({ length: nb + 1 }, () => []);
+  for (const e of pos) {
+    const k = Math.round(e.on), d = e.on - k;
+    if (k >= 0 && k <= nb && Math.abs(d) <= MIDDLE[0]) heads[k].push({ d, p: e.p });
+  }
+  // the one nearest in pitch: the same line, most likely
+  const head = (k, p) => {
+    let best = null;
+    for (const h of heads[k] || []) if (p != null && h.p != null && Math.abs(h.p - p) <= 12 && (!best || Math.abs(h.p - p) < Math.abs(best.p - p))) best = h;
+    return best;
+  };
+  for (const e of pos) {
+    const b = Math.floor(e.on), f = e.on - b;
+    if (!(b >= 0 && b < nb && f > MIDDLE[0] && f < MIDDLE[1])) continue;
+    // measured from the note on the beat to the note on the next where the line has them, so that a sound
+    // that starts slowly, which delays all its notes alike, leaves the two eighths' proportions as played
+    const h0 = head(b, e.p), h1 = head(b + 1, e.p);
+    per[b].push({ f: h0 && h1 ? (f - h0.d) / (1 + h1.d - h0.d) : h0 ? f - h0.d : f, w: e.w });
+  }
+  return per;
+}
+
+/**
+ * How the music swings, beat by beat: { r: Float64Array (the swing ratio of each beat's stretch, 0 where
+ * straight), ratio (overall) }. mode: 'auto' (measure), 'swing' (as measured, or 2:1 when it can't tell),
+ * 'straight' (never).
+ */
+const STRAIGHT_BELOW = 0.545; // a middle note earlier than this is straight
+export function swingMap(notes, grid, { mode = 'auto' } = {}) {
+  const nb = grid.beats + 2, r = new Float64Array(nb);
+  if (mode === 'straight' || !notes.length) return { r, ratio: 0 };
+  const pos = notes.map((n) => ({ on: beatPos(grid, n.t0), w: n.a == null ? 0.7 : n.a, p: n.p })).filter((e) => e.on > -0.5 && e.on < nb);
+  const per = middles(pos, nb);
+  // a sample: a beat whose notes between beats sit together (one note or one chord) where a swung or
+  // straight eighth would, not where a triplet's middle note or a sixteenth would
+  const samples = new Array(nb).fill(null);
+  for (let b = 0; b < nb; b++) {
+    const m = per[b];
+    if (!m.length) continue;
+    const lo = Math.min(...m.map((x) => x.f)), hi = Math.max(...m.map((x) => x.f));
+    if (hi - lo > 0.08 || lo < 0.42 || hi > 0.84) continue;
+    samples[b] = { f: m.reduce((a, x) => a + x.f * x.w, 0) / m.reduce((a, x) => a + x.w, 0), w: m.reduce((a, x) => a + x.w, 0) };
+  }
+  const median = (xs) => {
+    if (!xs.length) return null;
+    xs.sort((a, b) => a.f - b.f);
+    const half = xs.reduce((a, x) => a + x.w, 0) / 2;
+    let acc = 0;
+    for (const x of xs) { acc += x.w; if (acc >= half) return x.f; }
+    return xs[xs.length - 1].f;
+  };
+  // swung where the middle notes sit late, and together: a straight tune has most of them in the middle
+  // of the beat, and its dotted rhythms and pushed notes sit late here and there, not at one place
+  const swungIn = (xs) => {
+    const m = median(xs.slice());
+    if (m == null || m < SWING_FROM) return 0;
+    const w = xs.reduce((a, x) => a + x.w, 0), wt = (ok) => xs.reduce((a, x) => a + (ok(x.f) ? x.w : 0), 0);
+    return wt((f) => f < STRAIGHT_BELOW) <= 0.25 * w && wt((f) => Math.abs(f - m) <= 0.07) >= 0.6 * w ? m : 0;
+  };
+  const all = samples.filter(Boolean);
+  const overall = swungIn(all);
+  // told it swings: as measured where it clearly does, otherwise the usual triplet swing
+  const told = (x) => (x >= SWING_FROM ? x : 2 / 3);
+  if (!all.length) { if (mode === 'swing') r.fill(2 / 3); return { r, ratio: mode === 'swing' ? 2 / 3 : 0 }; }
+  // about eight bars around each beat
+  const span = 16;
+  const local = new Float64Array(nb);
+  for (let b = 0; b < nb; b++) {
+    const xs = [];
+    for (let k = Math.max(0, b - span); k <= Math.min(nb - 1, b + span); k++) if (samples[k]) xs.push(samples[k]);
+    local[b] = xs.length >= 8 ? swungIn(xs) : overall; // a few late notes alone could be dotted rhythms
+  }
+  if (mode === 'swing') {
+    for (let b = 0; b < nb; b++) r[b] = told(local[b]);
+    return { r, ratio: told(overall) };
+  }
+  const on = Array.from(local, (x) => x >= SWING_FROM), rr = Float64Array.from(local);
+  // a swung stretch reaches as far as its late middle notes do, up to the first straight one either side
+  const sampleFrom = (b, dir) => { for (let k = b; k >= 0 && k < nb; k += dir) if (samples[k]) return samples[k]; return null; };
+  for (let b = 1; b < nb; b++) if (on[b - 1] && !on[b]) { const x = sampleFrom(b, 1); if (x && x.f >= STRAIGHT_BELOW) { on[b] = true; rr[b] = rr[b - 1]; } }
+  for (let b = nb - 2; b >= 0; b--) if (on[b + 1] && !on[b]) { const x = sampleFrom(b, -1); if (x && x.f >= STRAIGHT_BELOW) { on[b] = true; rr[b] = rr[b + 1]; } }
+  // changes that don't last four bars don't count
+  const minRun = 16;
+  for (let b = 0; b < nb;) {
+    let e = b;
+    while (e < nb && on[e] === on[b]) e++;
+    if (e - b < minRun && b > 0 && e < nb) for (let k = b; k < e; k++) on[k] = !on[k];
+    b = e;
+  }
+  for (let b = 0; b < nb; b++) r[b] = on[b] && rr[b] >= SWING_FROM ? rr[b] : 0;
+  // beats that swing with their neighbours but measured nothing of their own: the nearest ratio
+  for (let b = 0; b < nb; b++) if (on[b] && !r[b]) {
+    for (let d = 1; d < nb; d++) { const x = (b - d >= 0 && r[b - d]) || (b + d < nb && r[b + d]); if (x) { r[b] = x; break; } }
+  }
+  const sw = Array.from(r).filter((x) => x > 0);
+  return { r, ratio: sw.length ? overall || sw.reduce((a, x) => a + x, 0) / sw.length : 0 };
+}
+
+/** A beat position with a swung off-beat slid back to the middle of the beat (r: the beat's ratio). */
+const straighten = (p, r) => {
+  const b = Math.floor(p), f = p - b;
+  return b + (f < r ? (f * 0.5) / r : 0.5 + ((f - r) * 0.5) / (1 - r));
+};
+/** The other way: a written position played swung. */
+export const swingPos = (p, r) => {
+  const b = Math.floor(p), f = p - b;
+  return b + (f < 0.5 ? f * 2 * r : r + (f - 0.5) * 2 * (1 - r));
+};
+
 // ------------------------------------------------------------------ rhythm
 /**
  * Read the notes' rhythm off the grid. Each beat is split in sixteenths (or eighths, with sub = 2), or in
  * triplets when the starts in it sit clearly closer to triplet positions; in compound time (a beat of three
- * eighths) in eighths or sixteenths. Returns { notes: [{ on, off, p, a }] in ticks, division per beat,
- * tripletShare } where tripletShare is the share of beats with off-beat starts that read as triplets.
+ * eighths) in eighths or sixteenths. swing: a swingMap, whose swung beats are read straightened. Returns
+ * { notes: [{ on, off, p, a }] in ticks, division per beat, tripletShare, swung } where tripletShare is the
+ * share of beats with off-beat starts that read as triplets and swung the ratio of each beat read swung.
  */
-export function quantize(notes, grid, { sub = 4, triplets = true, compound = false } = {}) {
+export function quantize(notes, grid, { sub = 4, triplets = true, compound = false, swing = null } = {}) {
   const nb = grid.beats + 2;
-  const pos = notes.map((n) => ({ n, on: beatPos(grid, n.t0), off: beatPos(grid, n.t1) })).filter((e) => e.on > -0.5 && e.on < grid.beats + 0.5);
+  let pos = notes.map((n) => ({ n, on: beatPos(grid, n.t0), off: beatPos(grid, n.t1), w: n.a == null ? 0.7 : n.a, p: n.p })).filter((e) => e.on > -0.5 && e.on < grid.beats + 0.5);
+  if (swing && !compound) {
+    // swung beats: those of a swung stretch whose notes between beats are all where its off-beat falls
+    const per = middles(pos, nb), sw = new Float64Array(nb);
+    for (let b = 0; b < nb; b++) {
+      const r = swing.r[b];
+      if (r > 0.5 && per[b].every((x) => Math.abs(x.f - r) < 0.1)) sw[b] = r;
+    }
+    // the swung eighth goes where a straight one is written (it was measured note to note, so a slow start
+    // that puts it late doesn't push it on to a triplet); the rest of the beat is stretched to fit
+    const at = (p, start) => {
+      const b = Math.floor(p), r = b >= 0 && b < nb ? sw[b] : 0;
+      if (!r) return p;
+      const f = p - b;
+      if (start ? f > MIDDLE[0] && f < MIDDLE[1] : Math.abs(f - r) < 0.15) return b + 0.5;
+      return straighten(p, r);
+    };
+    pos = pos.map((e) => ({ ...e, on: at(e.on, true), off: at(e.off, false) }));
+    swing = sw;
+  } else swing = null;
   const straight = compound ? (sub >= 4 ? 6 : 3) : sub;
   const div = new Uint8Array(nb).fill(straight);
   const beatOf = (b) => Math.max(0, Math.min(nb - 1, b));
@@ -125,7 +273,7 @@ export function quantize(notes, grid, { sub = 4, triplets = true, compound = fal
     kept.push(e);
   }
   out = kept.sort((x, y) => x.on - y.on || x.p - y.p);
-  return { notes: out, div, tripletShare: ob ? tb / ob : 0 };
+  return { notes: out, div, tripletShare: ob ? tb / ob : 0, swung: swing };
 }
 
 // ------------------------------------------------------------------ keys and spelling
@@ -344,10 +492,11 @@ function oneStaff(notes) {
 
 /**
  * Everything the writers need. opts: { instrument, key ('auto' or { fifths, mode }), sub, triplets,
- * meter ('auto' | 'simple' | 'compound'), single, title, parts }. parts, for a score of several
- * instruments: [{ name, instrument (an INSTRUMENTS id or entry), program, single, notes }]; each is written
- * on staves of its own, and they share the bars, the key, the time and the pickup. The first part's staves
- * are also at the top level (clefs, bars[i].staves, …), as for a score of one.
+ * meter ('auto' | 'simple' | 'compound'), swing ('auto' | 'straight' | 'swing'), single, title, parts }.
+ * parts, for a score of several instruments: [{ name, instrument (an INSTRUMENTS id or entry), program,
+ * single, notes }]; each is written on staves of its own, and they share the bars, the key, the time, the
+ * swing and the pickup. The first part's staves are also at the top level (clefs, bars[i].staves, …), as
+ * for a score of one.
  */
 export function buildScore(notesIn, bars, opts = {}) {
   const given = opts.parts || [{ instrument: opts.instrument, single: opts.single, notes: notesIn }];
@@ -368,12 +517,17 @@ export function buildScore(notesIn, bars, opts = {}) {
     for (const n of p.notes) p.byStaff[p.clefs.length > 1 && n.p < split ? 1 : 0].push(n);
   }
   let compound = opts.meter === 'compound';
-  const qopts = (c) => ({ sub: opts.sub || 4, triplets: opts.triplets !== false, compound: c });
+  // swing, measured from every part (they swing together), unless the beats are split in three
+  let swing = compound || opts.swing === 'straight' ? null : swingMap(all, grid, { mode: opts.swing === 'swing' ? 'swing' : 'auto' });
+  if (swing && !swing.ratio) swing = null;
+  const qopts = (c) => ({ sub: opts.sub || 4, triplets: opts.triplets !== false, compound: c, swing: c ? null : swing });
   for (const p of parts) p.qs = p.byStaff.map((ns) => quantize(ns, grid, qopts(compound)));
   if (opts.meter === 'auto') {
     const qs = parts.flatMap((p) => p.qs);
     const share = qs.reduce((a, q) => a + q.tripletShare * q.notes.length, 0) / Math.max(1, qs.reduce((a, q) => a + q.notes.length, 0));
-    if (share >= 0.6) { compound = true; for (const p of parts) p.qs = p.byStaff.map((ns) => quantize(ns, grid, qopts(true))); }
+    // beats in three throughout: 12/8; swung music that also holds many real triplets (a slow blues)
+    // reads better in 12/8 too
+    if (opts.swing !== 'swing' && share >= (swing ? 0.35 : 0.6)) { compound = true; swing = null; for (const p of parts) p.qs = p.byStaff.map((ns) => quantize(ns, grid, qopts(true))); }
   }
   const qn = parts.flatMap((p) => p.qs.flatMap((x) => x.notes));
   if (!qn.length) return null;
@@ -396,12 +550,23 @@ export function buildScore(notesIn, bars, opts = {}) {
   const out = {
     title: opts.title || '', compound, key, grid, start, pickup, implicit, bars: [], played: [], parts: [],
     tempo: Math.round(60 / spans[spans.length >> 1]),
+    // each bar's swing (0: straight), for the markings and MIDI
+    swing: bars2.map((b) => {
+      if (!swing) return 0;
+      const rs = [];
+      for (let k = 0; k < b.beats; k++) rs.push(swing.r[b.b0 + k] || 0);
+      const on = rs.filter((x) => x > 0.5);
+      return on.length * 2 > rs.length ? on.reduce((a, x) => a + x, 0) / on.length : 0;
+    }),
   };
   for (const p of parts) {
     const ins = p.ins, T = ins.transpose || { chromatic: 0, diatonic: 0, fifths: 0 };
     let wf = key.fifths + T.fifths;
     if (wf > 6) wf -= 12; else if (wf < -6) wf += 12;
-    const part = { name: p.name || '', abbr: p.abbr || '', instrument: ins, program: p.program != null ? p.program : ins.program || 0, clefs: p.clefs, transpose: T, written: { fifths: wf, mode: key.mode }, bars: [], played: [], src: p.notes };
+    // the beats whose swung notes were slid straight (MIDI plays them swung again)
+    const swung = new Float64Array(grid.beats + 2);
+    for (const q of p.qs) if (q.swung) for (let b = 0; b < swung.length; b++) swung[b] = Math.max(swung[b], q.swung[b] || 0);
+    const part = { swung, name: p.name || '', abbr: p.abbr || '', instrument: ins, program: p.program != null ? p.program : ins.program || 0, clefs: p.clefs, transpose: T, written: { fifths: wf, mode: key.mode }, bars: [], played: [], src: p.notes };
     const staffChords = p.qs.map((x) => chordsOf(x.notes, { gap: compound ? 2 : 3 }));
     const staffDiv = p.qs.map((x) => x.div);
     const single = p.single != null ? p.single : ins.single;
@@ -511,6 +676,14 @@ function writePart(L, sc, pt, k, { from, to, divisions, beatType, timeBeats }) {
     prevBeats = shown;
     if (attrs.length) L.push(`<attributes>${attrs.join('')}</attributes>`);
     if (i === 0 && k === 0) L.push(`<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>${sc.compound ? '<beat-unit-dot/>' : ''}<per-minute>${sc.tempo}</per-minute></metronome></direction-type><sound tempo="${sc.compound ? Math.round(sc.tempo * 1.5) : sc.tempo}"/></direction>`);
+    // Swing where it starts (and at the start of a stretch drawn on its own), Straight where it stops; the
+    // words over the top part, the playback setting (MusicXML 4's swing) in every part
+    const sw = sc.swing ? sc.swing[i] || 0 : 0, was = i > from && sc.swing ? sc.swing[i - 1] || 0 : 0;
+    if ((sw && (!was || i === from)) || (!sw && was)) {
+      const play = sw ? `<sound><swing><first>${swingRatio(sw)[0]}</first><second>${swingRatio(sw)[1]}</second><swing-type>eighth</swing-type></swing></sound>` : '<sound><swing><straight/></swing></sound>';
+      if (k === 0) L.push(`<direction placement="above"><direction-type><words font-weight="bold">${sw ? 'Swing' : 'Straight'}</words></direction-type>${play}</direction>`);
+      else L.push(play);
+    }
     bar.staves.forEach((atoms, st) => {
       if (st > 0) L.push(`<backup><duration>${barTicks(bar, i === 0 ? sc.pickup : 0)}</duration></backup>`);
       const voice = st * 4 + 1;
@@ -546,6 +719,11 @@ function writePart(L, sc, pt, k, { from, to, divisions, beatType, timeBeats }) {
 }
 
 const barTicks = (bar, pickup) => (bar.beats - pickup) * TPB;
+/** A swing ratio as the nearest of the ratios musicians name: 3:2, 5:3, 2:1, 5:2, 3:1. */
+export function swingRatio(r) {
+  const named = [[3, 2], [5, 3], [2, 1], [5, 2], [3, 1]];
+  return named.reduce((best, x) => (Math.abs(x[0] / (x[0] + x[1]) - r) < Math.abs(best[0] / (best[0] + best[1]) - r) ? x : best), named[0]);
+}
 function keyAlters(fifths) {
   const o = { C: 0, D: 0, E: 0, F: 0, G: 0, A: 0, B: 0 };
   for (let i = 0; i < fifths; i++) o['FCGDAEB'[i]] = 1;
@@ -565,18 +743,26 @@ export function midiFile({ grid, measures, title, key, tracks }) {
   const PPQ = 480;
   const ev = []; // [tick, order, bytes]
   const startT = timeAt(grid, measures[0].pos0);
-  // lead-in: as many quarter notes as keep each under 4 s, timed to end where the first written beat is
-  const leadBeats = startT > 0.02 ? Math.max(1, Math.ceil(startT / 4)) : 0, lead = leadBeats * PPQ;
+  // lead-in: a quarter note for each second or so (fine enough to place a note in it within a millisecond),
+  // in bars of 4/4 after a short one, timed to end where the first written beat is
+  const leadBeats = startT > 0.02 ? Math.min(255, Math.max(1, Math.ceil(startT - 1e-6))) : 0, lead = leadBeats * PPQ;
   const tempo = (tick, secPerQuarter) => {
     const us = Math.max(1, Math.min(0xffffff, Math.round(secPerQuarter * 1e6)));
     ev.push([tick, 0, [0xff, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255]]);
   };
   const timeSig = (tick, num, den) => ev.push([tick, 0, [0xff, 0x58, 4, Math.max(1, Math.min(255, Math.round(num))), Math.max(0, Math.round(Math.log2(den))), den === 8 && num % 3 === 0 ? 36 : 24, 8]]);
-  if (leadBeats) { timeSig(0, leadBeats, 4); tempo(0, startT / leadBeats); }
+  if (leadBeats) {
+    const part = leadBeats % 4;
+    if (part) timeSig(0, part, 4);
+    if (leadBeats >= 4) timeSig(part * PPQ, 4, 4);
+    tempo(0, startT / leadBeats);
+  }
   const starts = [];
   let tk = lead;
   for (const m of measures) { starts.push(tk); tk += Math.round(m.quarters * PPQ); }
   const tickAt = (pos) => {
+    // before the first measure: the lead-in, which runs at a tempo of its own
+    if (pos < measures[0].pos0 - 1e-9) return leadBeats ? Math.round((Math.max(0, timeAt(grid, pos)) / startT) * lead) : 0;
     let lo = 0, hi = measures.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (measures[mid].pos0 <= pos + 1e-9) lo = mid; else hi = mid - 1; }
     const m = measures[lo];
@@ -630,9 +816,14 @@ export function toMidi(sc, notesIn, { quantized = true } = {}) {
     return { pos0: gb.b0 + k0, len, quarters: len * perQ, num: sc.compound ? len * 3 : len, den: sc.compound ? 8 : 4 };
   });
   const asPlayed = (ns) => ns.map((n) => ({ s: beatPos(grid, n.t0), e: beatPos(grid, n.t1), p: n.p, a: n.a == null ? 0.7 : n.a }));
-  const parts = sc.parts && sc.parts.length > 1 ? sc.parts : null;
-  const tracks = parts
-    ? parts.map((pt) => ({ program: pt.program || 0, notes: quantized ? pt.played.map((n) => ({ s: n.on / TPB, e: n.off / TPB, p: n.p, a: n.a })) : asPlayed(pt.src) }))
-    : [{ program: sc.instrument.program || 0, notes: quantized ? sc.played.map((n) => ({ s: n.on / TPB, e: n.off / TPB, p: n.p, a: n.a })) : asPlayed(notesIn) }];
+  // as written: the score's rhythm, with its swung eighths played swung again
+  const asWritten = (pt, ns) => ns.map((n) => {
+    const at = (x) => { const r = pt.swung ? pt.swung[Math.floor(x)] || 0 : 0; return r > 0.5 ? swingPos(x, r) : x; };
+    return { s: at(n.on / TPB), e: at(n.off / TPB), p: n.p, a: n.a };
+  });
+  const parts = sc.parts && sc.parts.length ? sc.parts : null;
+  const tracks = parts && parts.length > 1
+    ? parts.map((pt) => ({ program: pt.program || 0, notes: quantized ? asWritten(pt, pt.played) : asPlayed(pt.src) }))
+    : [{ program: sc.instrument.program || 0, notes: quantized ? asWritten(parts ? parts[0] : {}, sc.played) : asPlayed(notesIn) }];
   return midiFile({ grid, measures, title: sc.title, key: sc.key, tracks });
 }

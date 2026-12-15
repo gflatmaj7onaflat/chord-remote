@@ -113,7 +113,6 @@ input[type=range] { accent-color: var(--led); }
 .toolbar .play svg { width: 16px; height: 16px; }
 .tog[aria-pressed=true], .presets button[aria-pressed=true] { background: var(--ink); color: var(--coat-deep); border-color: var(--ink); }
 .tog[aria-pressed=true] { box-shadow: inset 0 -3px 0 var(--led); }
-.presets { display: inline-flex; gap: 2px; }
 /* below 1600 px the toolbar tightens up, so that it stays one row at 1440 */
 @media (max-width: 1599px) {
   .toolbar { column-gap: 8px; }
@@ -122,9 +121,15 @@ input[type=range] { accent-color: var(--led); }
   .toolbar .ic { width: 31px; }
   .toolbar .lbl.opt { display: none; }
 }
-.presets button { min-width: 40px; padding: 4px 6px; }
 .readout-btn { min-width: 54px; font-stretch: 87.5%; }
 .readout-btn.on { color: var(--led); border-color: var(--led); }
+/* speed: scroll over it, or click it and type */
+.toolbar .speed-in {
+  width: 62px; min-height: 32px; padding: 4px 6px; text-align: center; font-size: 14px; font-weight: 600; font-stretch: 87.5%;
+  background: var(--coat); cursor: ns-resize; caret-color: var(--led); font-variant-numeric: tabular-nums;
+}
+.toolbar .speed-in:hover { border-color: var(--ink-dim); }
+.toolbar .speed-in:focus { cursor: text; background: var(--coat-deep); }
 .mk { min-width: 32px; }
 
 /* navigation bar */

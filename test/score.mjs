@@ -106,18 +106,122 @@ function wellFormed(xml) {
   check('pickup bars add up', !barsAddUp(sc).length, barsAddUp(sc).join(', '));
 }
 
-// 5. shuffle: eighths played long-short, triplet feel throughout → 12/8
+// 5. swing: eighths played long-short are written as plain eighths under a Swing marking; told to keep them
+// straight, the same notes read as 12/8 as before
 {
   const spec = [];
   for (let b = 0; b < 16; b++) { spec.push([b, 2 / 3, 60 + (b % 4)]); spec.push([b + 2 / 3, 1 / 3, 64]); }
   const g0 = SC.makeGrid(bars(4));
   const sc = SC.buildScore(play(g0, spec, 10), bars(4), { instrument: 'treble', meter: 'auto' });
   const xml = SC.toMusicXML(sc);
-  check('shuffle reads as 12/8', sc.compound && /<beats>12<\/beats><beat-type>8<\/beat-type>/.test(xml));
-  check('12/8 bars add up', !barsAddUp(sc).length, barsAddUp(sc).join(', '));
-  const first = sc.bars[0].staves[0];
-  check('12/8: quarter then eighth per beat', first.slice(0, 2).map((a) => a.type).join() === 'quarter,eighth');
-  check('12/8 MusicXML is well formed', wellFormed(xml));
+  const types = sc.bars[0].staves[0].map((a) => a.type + (a.tuplet ? '3' : '')).join();
+  check('a shuffle reads as 4/4 with a Swing marking', !sc.compound && /<beats>4<\/beats>/.test(xml) && /<words[^>]*>Swing<\/words>/.test(xml) && /<swing><first>2<\/first><second>1<\/second><swing-type>eighth<\/swing-type><\/swing>/.test(xml), types);
+  check('swung eighths written as plain eighths', types === 'eighth,eighth,eighth,eighth,eighth,eighth,eighth,eighth', types);
+  check('swung bars add up, MusicXML well formed', !barsAddUp(sc).length && wellFormed(xml), barsAddUp(sc).join(', '));
+  // MIDI as written plays them swung again: the off-beat note at two thirds of the beat
+  const mid = SC.toMidi(sc, null, { quantized: true });
+  const ons = [];
+  for (let i = 22, t = 0; i < mid.length - 3;) {
+    let d = 0, c; do { c = mid[i++]; d = (d << 7) | (c & 127); } while (c & 128);
+    t += d;
+    const st = mid[i];
+    if (st === 0xff) { i += 3 + mid[i + 2]; continue; }
+    if ((st & 0xf0) === 0x90 && mid[i + 2] > 0) ons.push(t);
+    i += (st & 0xf0) === 0xc0 ? 2 : 3;
+  }
+  // the lead-in: a quarter for each second before the first beat (at 1.2 s: two, 960 ticks)
+  const first = ons.filter((x) => x >= 960).slice(0, 2).map((x) => x - 960);
+  check('MIDI as written swings them again', first.length === 2 && first[0] === 0 && Math.abs(first[1] - 320) <= 2, first.join());
+  const st = SC.buildScore(play(g0, spec, 10), bars(4), { instrument: 'treble', meter: 'auto', swing: 'straight' });
+  check('kept straight, a shuffle reads as 12/8', st.compound && /<beats>12<\/beats><beat-type>8<\/beat-type>/.test(SC.toMusicXML(st)));
+  check('12/8: quarter then eighth per beat', st.bars[0].staves[0].slice(0, 2).map((a) => a.type).join() === 'quarter,eighth' && !barsAddUp(st).length);
+}
+// 5b. how hard it swings, from straight to a hard shuffle, with the timing a player has (±12 ms)
+{
+  const bs = bars(8, { bpm: 140, drift: 0 }), g0 = SC.makeGrid(bs);
+  const groove = (r) => {
+    const out = []; let k = 0;
+    for (let b = 0; b < 32; b++) for (const f of [0, r]) {
+      const j = 0.012 * Math.sin(2.3 * k++);
+      out.push({ t0: SC.timeAt(g0, b + f) + j, t1: SC.timeAt(g0, b + f + (f ? 1 - r : r)) - 0.03, p: 64 + (k % 5), a: 0.8 });
+    }
+    return out;
+  };
+  const rows = [];
+  for (const r of [0.5, 0.55, 0.6, 2 / 3, 0.7, 0.75]) {
+    const sc = SC.buildScore(groove(r), bs, { instrument: 'treble', meter: 'auto' });
+    const atoms = sc.bars.slice(1, 7).flatMap((b) => b.staves[0]).filter((a) => a.ps.length);
+    const plain = atoms.every((a) => a.type === 'eighth' && !a.tuplet && !a.dots);
+    const marked = /<words[^>]*>Swing<\/words>/.test(SC.toMusicXML(sc));
+    rows.push(`${r.toFixed(2)}: ${plain ? 'eighths' : 'other'}${marked ? ' + Swing' : ''}`);
+    if (r < SC.SWING_FROM) check(`straight-ish ${r.toFixed(2)}: plain eighths, no marking`, plain && !marked, rows[rows.length - 1]);
+    else check(`swung ${r.toFixed(2)}: plain eighths under Swing, ${SC.swingRatio(r).join(':')}`, plain && marked && !sc.compound, rows[rows.length - 1]);
+  }
+}
+// 5c. a triplet fill in a swung tune stays a triplet; sixteenths stay sixteenths; straight bars after
+// swung ones get a Straight marking
+{
+  const g0 = SC.makeGrid(bars(16));
+  const spec = [];
+  for (let b = 0; b < 32; b++) {
+    if (b === 9) { spec.push([b, 1 / 3, 70], [b + 1 / 3, 1 / 3, 71], [b + 2 / 3, 1 / 3, 72]); continue; } // a triplet
+    if (b === 14) { for (const f of [0, 0.25, 0.5, 0.75]) spec.push([b + f, 0.25, 65]); continue; } // sixteenths
+    spec.push([b, 2 / 3, 60 + (b % 5)], [b + 2 / 3, 1 / 3, 67]);
+  }
+  for (let b = 32; b < 64; b++) spec.push([b, 0.5, 60 + (b % 5)], [b + 0.5, 0.5, 67]); // straight from bar 9
+  const sc = SC.buildScore(play(g0, spec, 30), bars(16), { instrument: 'treble', meter: 'auto' });
+  const beat9 = sc.bars[2].staves[0].filter((a) => a.ps.length && a.tuplet).length;
+  check('a triplet in a swung tune stays a triplet', beat9 === 3, beat9);
+  const b14 = sc.bars[3].staves[0].filter((a) => a.ps.length && a.type === '16th').length;
+  check('sixteenths in a swung tune stay sixteenths', b14 === 4, b14);
+  const xml = SC.toMusicXML(sc);
+  const marks = [...xml.matchAll(/<measure number="(\d+)"[^>]*>(?:(?!<\/measure>)[\s\S])*?<words[^>]*>(Swing|Straight)<\/words>/g)].map((m) => `${m[2]}@${m[1]}`);
+  check('Swing at the start, Straight where it stops', marks.join() === 'Swing@1,Straight@9', marks.join());
+  check('and those bars add up', !barsAddUp(sc).length && wellFormed(xml), barsAddUp(sc).join(', '));
+  const forced = SC.buildScore(play(g0, spec, 30), bars(16), { instrument: 'treble', meter: 'auto', swing: 'straight' });
+  check('Straight: no markings', !/<words[^>]*>(Swing|Straight)<\/words>/.test(SC.toMusicXML(forced)));
+}
+// 5d. a slow blues: swung, but full of real triplets → 12/8
+{
+  const g0 = SC.makeGrid(bars(4));
+  const spec = [];
+  for (let b = 0; b < 16; b++) {
+    if (b % 2) spec.push([b, 1 / 3, 60], [b + 1 / 3, 1 / 3, 62], [b + 2 / 3, 1 / 3, 64]);
+    else spec.push([b, 2 / 3, 60], [b + 2 / 3, 1 / 3, 67]);
+  }
+  const notes = play(g0, spec, 10);
+  const sc = SC.buildScore(notes, bars(4), { instrument: 'treble', meter: 'auto' });
+  check('swung with real triplets half the time: 12/8', sc.compound && !barsAddUp(sc).length);
+  // told it swings: 4/4 under Swing, the triplets as triplets
+  const told = SC.buildScore(notes, bars(4), { instrument: 'treble', meter: 'auto', swing: 'swing' });
+  const xml = SC.toMusicXML(told), trip = told.bars.slice(0, 4).flatMap((b) => b.staves[0]).filter((a) => a.tuplet).length;
+  check('told it swings, the same blues reads as 4/4 under Swing, with its triplets', !told.compound && /<beats>4<\/beats>/.test(xml) && />Swing</.test(xml) && trip >= 6 && !barsAddUp(told).length, trip);
+}
+// 5f. a straight tune with dotted rhythms here and there: no swing
+{
+  const g0 = SC.makeGrid(bars(12));
+  const spec = [];
+  for (let b = 0; b < 48; b++) {
+    const k = b % 8;
+    if (k === 3 || (k === 6 && b > 20 && b < 36)) spec.push([b, 0.75, 67], [b + 0.75, 0.25, 69]); // dotted eighth, sixteenth
+    else if (k === 5) spec.push([b, 0.25, 72], [b + 0.25, 0.25, 71], [b + 0.5, 0.25, 69], [b + 0.75, 0.25, 67]);
+    else spec.push([b, 0.5, 64 + (b % 3)], [b + 0.5, 0.5, 65]);
+  }
+  const sc = SC.buildScore(play(g0, spec, 15), bars(12), { instrument: 'treble', meter: 'auto' });
+  const types = sc.bars.flatMap((b) => b.staves[0]).map((a) => a.type);
+  check('straight with dotted rhythms: no Swing marking, dotted eighths written', !/>Swing</.test(SC.toMusicXML(sc)) && !sc.compound && types.filter((t) => t === 'eighth').length > 40, types.filter((t) => t === 'eighth').length);
+}
+// 5e. told it swings when it is played nearly straight: Swing, at the usual 2:1
+{
+  const g0 = SC.makeGrid(bars(4));
+  const spec = [];
+  for (let b = 0; b < 16; b++) spec.push([b, 0.5, 60 + (b % 5)], [b + 0.53, 0.47, 64]);
+  const notes = play(g0, spec, 8);
+  const auto = SC.buildScore(notes, bars(4), { instrument: 'treble', meter: 'auto' });
+  const told = SC.buildScore(notes, bars(4), { instrument: 'treble', meter: 'auto', swing: 'swing' });
+  const xml = SC.toMusicXML(told);
+  check('nearly straight: no marking by itself', !/>Swing</.test(SC.toMusicXML(auto)));
+  check('told it swings: eighths under Swing, 2:1', />Swing</.test(xml) && /<first>2<\/first><second>1<\/second>/.test(xml) && told.bars[0].staves[0].every((a) => a.type === 'eighth'), told.bars[0].staves[0].map((a) => a.type).join());
 }
 
 // 6. keys and spelling

@@ -86,7 +86,9 @@ async def main():
             check(r == 404, 'only the known models are served', r)
 
             print('Transcribe and save')
-            await page.select_option('#scEngine', 'basic') # Basic Pitch here; MuScriptor has a test of its own
+            # Basic Pitch here (under Parameters); MuScriptor has a test of its own
+            await page.click('#scParams'); await page.wait_for_selector('#pop [data-k=engine]')
+            await page.select_option('#pop [data-k=engine]', 'basic'); await page.keyboard.press('Escape')
             await page.click('#scGo')
             took = await wait_for(page, '!T.job && !!T.score')
             check(took is not None, 'transcribes and writes the score', took and round(took, 1))

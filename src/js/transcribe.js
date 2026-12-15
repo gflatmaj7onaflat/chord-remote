@@ -23,7 +23,7 @@ const BEAT_MODEL = {
   web: { url: 'https://huggingface.co/musetric/beat-this-onnx/resolve/main/beat_this.onnx', size: 83143431, sha256: '078572af6ca47741e06a82d09525d13c793eaa8e311a8cf15e831dcd7e73f218', cache: true, host: 'Hugging Face' },
 };
 const VERDICTS = 'chordRemote.gpuVerdicts';
-export const SCORE_DEFAULTS = { instrument: 'auto', key: 'auto', sub: 4, triplets: true, meter: 'auto', single: null, onset: 0.5, frame: 0.3, minLenMs: 128, source: 'mix', barBeats: 'same', engine: 'muscriptor', groups: null };
+export const SCORE_DEFAULTS = { instrument: 'auto', key: 'auto', sub: 4, triplets: true, meter: 'auto', single: null, onset: 0.5, frame: 0.3, minLenMs: 128, source: 'mix', barBeats: 'same', engine: 'muscriptor', groups: null, swing: 'auto' };
 // beats in a bar: 'same' (one time signature, the one heard most), 'heard' (as heard: it may change), or a number
 const BAR_BEATS = [['same', 'One throughout'], [2, '2 beats'], [3, '3 beats'], [4, '4 beats'], [5, '5 beats'], [6, '6 beats'], [7, '7 beats'], ['heard', 'As heard (may change)']];
 const KEYS = [];
@@ -112,7 +112,7 @@ export function initTranscribe(app) {
   });
 
   // ------------------------------------------------------------ settings
-  const instrSel = $('#scInstr'), keySel = $('#scKey'), fromSel = $('#scFrom'), engineSel = $('#scEngine');
+  const instrSel = $('#scInstr'), keySel = $('#scKey');
   // the model: MuScriptor (every instrument, in the desktop app) or Basic Pitch (notes, quickly)
   const MS = app.desktop && app.desktop.muscriptor;
   const engine = () => (MS && T.settings.engine !== 'basic' ? 'muscriptor' : 'basic');
@@ -137,18 +137,9 @@ export function initTranscribe(app) {
     keySel.innerHTML = `<option value="auto">Automatic${esc(auto)}</option>` + KEYS.map((k) => `<option value="${k.id}">${esc(SC.keyName(k.fifths, k.mode))}</option>`).join('');
     keySel.value = T.settings.key === 'auto' ? 'auto' : `${T.settings.key.fifths},${T.settings.key.mode}`;
   }
-  function fromOptions() {
-    const st = app.stems, stems = st && st.loaded ? STEMS.filter((s) => s.id !== 'drums') : [];
-    fromSel.innerHTML = '<option value="mix">Whole mix</option>' + stems.map((s) => `<option value="${s.id}">${esc(s.label)} stem</option>`).join('');
-    fromSel.value = stems.some((s) => s.id === T.settings.source) ? T.settings.source : 'mix';
-    fromSel.disabled = !stems.length;
-    fromSel.title = stems.length ? 'What to transcribe: the whole recording, or one stem' : 'Separate the stems (Fx → Stems) to transcribe just one instrument';
-  }
-  function showSettings() {
-    engineSel.closest('label').hidden = !MS;
-    engineSel.value = engine();
-    instrOptions(); keyOptions(); fromOptions();
-  }
+  /** The stems there are to transcribe from (besides the whole mix). */
+  const stemChoices = () => { const st = app.stems; return st && st.loaded ? STEMS.filter((x) => x.id !== 'drums') : []; };
+  function showSettings() { instrOptions(); keyOptions(); }
   function setSetting(k, v, { redecode } = {}) {
     T.settings[k] = v;
     S.score = Object.assign({}, T.settings); app.save();
@@ -184,15 +175,31 @@ export function initTranscribe(app) {
     });
     app.pop.onClose = () => instrOptions(); // closed without Done: the list shows what's chosen
   }
-  engineSel.addEventListener('change', () => {
-    T.settings.engine = engineSel.value; saveSettings();
-    instrOptions(); say();
+  // Parameters: what only takes effect the next time you transcribe (what to hear, which model, its size)
+  $('#scParams').addEventListener('click', (e) => {
+    const r = e.currentTarget.getBoundingClientRect(), s = T.settings, stems = stemChoices();
+    const src = stems.some((x) => x.id === s.source) ? s.source : 'mix';
+    const size = S.muscriptorSize === 'small' ? 'small' : 'medium';
+    app.pop.show(r.left, r.bottom, `<h4>Parameters</h4>
+      <label>From<select data-k="source"${stems.length ? '' : ' disabled title="Separate the stems (Fx → Stems) to transcribe just one instrument"'}><option value="mix">The whole mix</option>${stems.map((x) => `<option value="${x.id}">The ${esc(x.label.toLowerCase())} stem</option>`).join('')}</select></label>
+      ${MS ? `<label>Model<select data-k="engine"><option value="muscriptor">MuScriptor: every instrument, a part each</option><option value="basic">Basic Pitch: quick, one instrument</option></select></label>
+      <label data-size${engine() === 'muscriptor' ? '' : ' hidden'}>Size<select data-k="size"><option value="medium">Medium: the best (340 MB)</option><option value="small">Small: about three times faster (132 MB)</option></select></label>` : ''}
+      <p class="fx-note">These take effect the next time you transcribe.${stems.length ? '' : ' Separate the stems (Fx → Stems) to transcribe one of them.'}</p>`, (el) => {
+      el.querySelector('[data-k=source]').value = src;
+      if (MS) { el.querySelector('[data-k=engine]').value = engine(); el.querySelector('[data-k=size]').value = size; }
+      el.addEventListener('change', (ev) => {
+        const k = ev.target.dataset.k, v = ev.target.value;
+        if (k === 'source') T.settings.source = v;
+        else if (k === 'engine') { T.settings.engine = v; el.querySelector('[data-size]').hidden = v !== 'muscriptor'; instrOptions(); }
+        else if (k === 'size') { S.muscriptorSize = v; app.save(); }
+        saveSettings(); say();
+      });
+    });
   });
   keySel.addEventListener('change', () => {
     const k = KEYS.find((x) => x.id === keySel.value);
     setSetting('key', k ? { fifths: k.fifths, mode: k.mode } : 'auto');
   });
-  fromSel.addEventListener('change', () => { T.settings.source = fromSel.value; S.score = Object.assign({}, T.settings); app.save(); app.persist(); say(); });
 
   $('#scMore').addEventListener('click', (e) => {
     const r = e.currentTarget.getBoundingClientRect(), s = T.settings;
@@ -200,6 +207,7 @@ export function initTranscribe(app) {
     app.pop.show(r.left, r.bottom, `<h4>Rhythm and notes</h4>
       <label>Shortest note<select data-k="sub"><option value="4">Sixteenth</option><option value="2">Eighth</option></select></label>
       <label>Time signature<select data-k="barBeats">${BAR_BEATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label>Swing<select data-k="swing"><option value="auto">Automatic</option><option value="straight">Straight</option><option value="swing">Swung eighths</option></select></label>
       <label>Beats<select data-k="meter"><option value="auto">Automatic</option><option value="simple">Split in two (4/4, 3/4…)</option><option value="compound">Split in three (6/8, 12/8…)</option></select></label>
       <label class="check"><input type="checkbox" data-k="triplets"${s.triplets ? ' checked' : ''}> Triplets where they’re played</label>
       <div class="pop-group"${heardBy() === 'muscriptor' ? ' hidden' : ''}>
@@ -208,16 +216,18 @@ export function initTranscribe(app) {
       <label>Notes heard less surely <input type="range" data-k="frame" min="0.15" max="0.6" step="0.05" value="${0.75 - s.frame}"></label>
       <label>Shortest note heard <output>${Math.round(s.minLenMs)} ms</output><input type="range" data-k="minLenMs" min="40" max="300" step="4" value="${s.minLenMs}"></label>
       </div>
-      <p class="fx-note">One time signature throughout lays the bars again at a steady count; as heard, a loud hit can start a bar of its own.${heardBy() === 'muscriptor' ? '' : ' The sliders change what counts as a note. Further right: more notes.'}</p>
+      <p class="fx-note">One time signature throughout lays the bars again at a steady count; as heard, a loud hit can start a bar of its own. Swung eighths are written as plain eighths under a Swing marking.${heardBy() === 'muscriptor' ? '' : ' The sliders change what counts as a note. Further right: more notes.'}</p>
       <div class="row"><button type="button" data-reset>Defaults</button><button type="button" class="primary" data-ok>Done</button></div>`, (el) => {
       el.querySelector('[data-k=sub]').value = String(s.sub);
       el.querySelector('[data-k=meter]').value = s.meter;
       el.querySelector('[data-k=barBeats]').value = String(s.barBeats);
+      el.querySelector('[data-k=swing]').value = s.swing || 'auto';
       const slide = debounce((k, v) => setSetting(k, v, { redecode: true }), 250);
       el.addEventListener('change', (ev) => {
         const k = ev.target.dataset.k;
         if (k === 'sub') setSetting('sub', +ev.target.value);
         else if (k === 'meter') setSetting('meter', ev.target.value);
+        else if (k === 'swing') setSetting('swing', ev.target.value);
         else if (k === 'barBeats') { const v = ev.target.value; setBarBeats(/^\d+$/.test(v) ? +v : v); }
         else if (k === 'triplets') setSetting('triplets', ev.target.checked);
         else if (k === 'single') setSetting('single', ev.target.checked === ins.single ? null : ev.target.checked, { redecode: true });
@@ -266,22 +276,20 @@ export function initTranscribe(app) {
       const I = T.imported, parts = I.score.parts.length;
       s = I.laid ? `${I.name}: ${I.score.count} measures${parts > 1 ? `, ${parts} parts` : ''}, laid on the bars. Transcribe again or close it to go back.` : `${I.name} needs bars to lie on: use Find bars, or add measure markers.`;
     } else if (T.notes && heardBy() === 'muscriptor') {
-      const src = T.meta && T.meta.source !== 'mix' ? `the ${T.meta.source} stem` : 'the whole mix';
       const parts = T.score && T.score.parts ? T.score.parts : [];
       const count = (pt) => pt.src.length.toLocaleString('en');
-      s = parts.length ? parts.map((pt) => `${pt.name} ${count(pt)}`).join(', ') + ` notes from ${src} (MuScriptor)` : `${T.notes.length} notes from ${src} (MuScriptor)`;
+      s = (parts.length ? parts.map((pt) => `${pt.name} ${count(pt)}`).join(', ') + ` notes${fromWhat()} (MuScriptor)` : `${T.notes.length} notes${fromWhat()} (MuScriptor)`) + swingNote();
       const want = T.settings.groups, asked = T.meta.groups;
       if (want && want.length && JSON.stringify(want) !== JSON.stringify(asked || null)) s += '. Transcribe again to listen for just these.';
       else if (engine() === 'basic') s += '. Transcribe again to hear it with Basic Pitch.';
       // left to itself it can name an instrument wrongly (a horn as a voice); told what to expect, it rarely does
       else if (!asked || !asked.length) s += '. Wrong instruments? Choose them under Instrument and transcribe again: it listens better when told.';
     } else if (T.notes) {
-      const src = T.meta && T.meta.source !== 'mix' ? `the ${T.meta.source} stem` : 'the whole mix';
       const bars = T.score ? T.score.bars.length : 0;
-      s = `${T.notes.length} notes from ${src}` + (bars ? `, ${bars} bars` : '') + (T.fromProject ? ' (from the project file)' : '') + (engine() === 'muscriptor' && T.meta && !T.fromProject ? '. Transcribe again to hear every instrument with MuScriptor.' : '');
+      s = `${T.notes.length} notes${fromWhat()}` + (bars ? `, ${bars} bars` : '') + swingNote() + (T.fromProject ? ' (from the project file)' : '') + (engine() === 'muscriptor' && T.meta && !T.fromProject ? '. Transcribe again to hear every instrument with MuScriptor.' : '');
       // one instrument out of a band comes out cleaner from its own stem
       if (engine() === 'basic' && T.meta && T.meta.source === 'mix' && !['auto', 'piano'].includes(T.settings.instrument) && !(app.stems && app.stems.loaded)) s += '. For a cleaner line, transcribe its stem (Fx → Stems).';
-      else if (T.meta && T.settings.source !== T.meta.source && fromSel.value === T.settings.source) s += `. Transcribe again to hear ${T.settings.source === 'mix' ? 'the whole mix' : `the ${T.settings.source} stem`}.`;
+      else if (T.meta && T.settings.source !== T.meta.source && (T.settings.source === 'mix' || stemChoices().some((x) => x.id === T.settings.source))) s += `. Transcribe again to hear ${T.settings.source === 'mix' ? 'the whole mix' : `the ${T.settings.source} stem`}.`;
     } else if (P.kind === 'yt') s = 'YouTube doesn’t share its audio: open the recording as a file to transcribe it.';
     status.textContent = s;
     status.title = s;
@@ -299,6 +307,15 @@ export function initTranscribe(app) {
     // an imported score is what it is: the transcription's settings wait until it's closed
     for (const el of [instrSel, keySel]) el.disabled = !!T.imported;
     empty();
+  }
+  /** ' from the bass stem'; the whole mix goes without saying unless there are stems to choose from. */
+  const fromWhat = () => (T.meta && T.meta.source !== 'mix' ? ` from the ${T.meta.source} stem` : stemChoices().length ? ' from the whole mix' : '');
+  /** ', swung 2:1' when the score has swing in it. */
+  function swingNote() {
+    const sw = T.score && T.score.swing ? T.score.swing.filter((x) => x > 0.5) : [];
+    if (!sw.length) return '';
+    const r = sw.reduce((a, x) => a + x, 0) / sw.length;
+    return `, swung ${SC.swingRatio(r).join(':')}${sw.length < T.score.swing.length ? ' in places' : ''}`;
   }
   function empty() {
     const el = $('#scEmpty');
@@ -424,7 +441,7 @@ export function initTranscribe(app) {
     // MuScriptor's model comes from Hugging Face the first time, on its makers' terms: say so first
     if (by === 'muscriptor' && !(await muscriptorAgreed())) return;
     if (T.imported) closeImport();
-    const media = app.media, source = T.settings.source;
+    const media = app.media, source = T.settings.source === 'mix' || stemChoices().some((x) => x.id === T.settings.source) ? T.settings.source : 'mix';
     // no bars: find them first (if that fails, the notes still come, and the pane says what's missing)
     if (!doc.barGrid(app.view.duration).length && !(await findBars()) && T.error) app.toast('No bars found', T.error.replace(/^Couldn’t find the bars: /, ''));
     if (app.media !== media) return;
@@ -542,8 +559,8 @@ export function initTranscribe(app) {
         if (heardBy() === 'muscriptor') {
           // every instrument it heard (or those chosen), each a part of its own
           const parts = PARTS.partsOf(notes, { only: s.groups });
-          T.score = bars.length && parts.length ? SC.buildScore(null, bars, { parts, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, title }) : null;
-        } else T.score = bars.length ? SC.buildScore(notes, bars, { instrument: s.instrument, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, single: s.single, title }) : null;
+          T.score = bars.length && parts.length ? SC.buildScore(null, bars, { parts, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, swing: s.swing, title }) : null;
+        } else T.score = bars.length ? SC.buildScore(notes, bars, { instrument: s.instrument, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, swing: s.swing, single: s.single, title }) : null;
         if (T.score) T.xml = SC.toMusicXML(T.score, { date: new Date().toISOString().slice(0, 10) });
       } catch (e) { console.error(e); T.error = 'Couldn’t write the score: ' + e.message; }
     }
@@ -772,8 +789,8 @@ export function initTranscribe(app) {
   };
   T.clearKept = () => store.clear();
   T.usage = () => store.usage();
-  app.on('stems', () => { if (!fromSel.matches(':focus')) fromOptions(); });
-  app.on('media', () => { if (!app.media) T.restore(null); fromOptions(); say(); });
+  app.on('stems', () => say());
+  app.on('media', () => { if (!app.media) T.restore(null); say(); });
 
   // the notes for the piano roll: the imported score's, else the transcription's
   T.rollNotes = () => (T.imported && T.imported.notes ? T.imported.notes : T.notes ? T.notes : null);

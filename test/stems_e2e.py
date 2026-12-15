@@ -134,6 +134,14 @@ async def main():
             src = await page.text_content('#specSrc')
             check('bass stem' in src, '"Notes from" analyses the chosen stem', src)
             await page.screenshot(path=os.path.join(ROOT, 'e2e/stems-notes-from.png'))
+            # ---- the score can be transcribed from a stem: Parameters → From
+            if await page.evaluate("() => document.querySelector('#score').hidden"): await page.click('#tScore')
+            await page.click('#scParams'); await page.wait_for_selector('#pop [data-k=source]')
+            opts = await page.evaluate("() => [...document.querySelectorAll('#pop [data-k=source] option')].map((o) => o.value)")
+            check(opts[0] == 'mix' and set(opts[1:]) == {'vocals', 'bass', 'other'}, 'Parameters → From: the whole mix or a stem (drums aside)', opts)
+            await page.select_option('#pop [data-k=source]', 'bass'); await page.keyboard.press('Escape')
+            check(await page.evaluate("() => window.__chordRemote.app.transcription.settings.source") == 'bass', 'and the next transcription hears the bass stem')
+            await page.click('#tScore')
             # a mix to come back later
             await page.evaluate('''() => { const r = document.querySelector('.stem[data-stem=vocals] input'); r.value = 50; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); }''')
             await page.click('.stem[data-stem=drums] [data-act=mute]')

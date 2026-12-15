@@ -653,17 +653,56 @@ initWheel(); // the mouse wheel on any slider
 app.licks = initLicks(app, { media: mediaSnap, selection: () => view.sel, open: openLick });
 app.openFx = (page) => fx.open(page);
 initStems(app);
-function renderPresets() {
-  const box = $('#speedPresets');
-  const steps = String(S.speeds).split(/[\s,]+/).map(Number).filter((x) => x >= 5 && x <= 200).slice(0, 8);
-  box.innerHTML = steps.map((p) => `<button type="button" data-speed="${p}">${p}</button>`).join('');
+// Speed: one field. Scroll over it to step by 10 % (10 to 100 %); click it to type one.
+const speedIn = $('#speedIn');
+const SPEED_MIN = 10, SPEED_MAX = 100;
+const typing = () => document.activeElement === speedIn;
+function stepSpeed(dir) {
+  const pct = Math.round(P.rate * 100), yr = P.allowedRates();
+  if (yr && yr.length) { // YouTube has steps of its own
+    const ok = yr.map((x) => Math.round(x * 100)).filter((x) => x >= SPEED_MIN && x <= SPEED_MAX).sort((a, b) => a - b);
+    const next = dir > 0 ? ok.find((x) => x > pct) : ok.filter((x) => x < pct).pop();
+    if (next != null) P.setRate(next / 100);
+  } else if (dir > 0 ? pct < SPEED_MAX : pct > SPEED_MIN) {
+    const next = dir > 0 ? Math.floor(pct / 10 + 1e-9) * 10 + 10 : Math.ceil(pct / 10 - 1e-9) * 10 - 10;
+    P.setRate(clamp(next, SPEED_MIN, SPEED_MAX) / 100);
+  }
+  if (typing()) { speedIn.value = String(Math.round(P.rate * 100)); typedFrom = speedIn.value; speedIn.select(); }
 }
-$('#speedPresets').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) P.setRate(+b.dataset.speed / 100); });
+let wheelAcc = 0, wheelAt = 0;
+speedIn.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+  if (!d) return;
+  const now = performance.now();
+  if (now - wheelAt > 300) wheelAcc = 0;
+  wheelAt = now;
+  // a mouse wheel's notch is a step; a touchpad's small moves add up to one
+  if (Math.abs(d) >= 50) { wheelAcc = 0; for (let k = Math.max(1, Math.round(Math.abs(d) / 100)); k > 0; k--) stepSpeed(d < 0 ? 1 : -1); return; }
+  wheelAcc += d;
+  if (Math.abs(wheelAcc) >= 100) { stepSpeed(wheelAcc < 0 ? 1 : -1); wheelAcc = 0; }
+}, { passive: false });
+const showSpeed = () => { speedIn.value = Math.round(P.rate * 100) + '%'; };
+let typedFrom = '';
+// clicked, it holds the number, all selected, ready to be typed over (a click mustn't drop a caret into it)
+speedIn.addEventListener('mousedown', (e) => { if (!typing()) { e.preventDefault(); speedIn.focus(); } });
+speedIn.addEventListener('focus', () => { speedIn.value = typedFrom = String(Math.round(P.rate * 100)); speedIn.select(); });
+speedIn.addEventListener('blur', () => {
+  const txt = speedIn.value.trim(), v = parseFloat(txt.replace(',', '.'));
+  if (txt !== typedFrom && Number.isFinite(v)) P.setRate(clamp(Math.round(v), SPEED_MIN, SPEED_MAX) / 100);
+  showSpeed();
+});
+speedIn.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); speedIn.blur(); }
+  else if (e.key === 'Escape') { e.preventDefault(); speedIn.value = typedFrom; speedIn.blur(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); stepSpeed(e.key === 'ArrowUp' ? 1 : -1); }
+  e.stopPropagation(); // typing a number isn't a shortcut
+});
 function renderToolbar() {
   const has = P.has() || !!app.media;
   const r = P.rate, pct = Math.round(r * 100);
-  $$('#speedPresets button').forEach((b) => b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.speed - pct) < 0.5)));
-  const sr = $('#speedRead'); sr.textContent = pct + '%'; sr.classList.toggle('on', pct !== 100);
+  if (!typing()) showSpeed();
+  speedIn.classList.toggle('on', pct !== 100);
   const pr = $('#pitchRead'); pr.textContent = pitchLabel(P.semis, P.cents); pr.classList.toggle('on', !!(P.semis || P.cents));
   pr.disabled = !!(P.has() && !P.canPitch());
   pr.title = pr.disabled ? 'Pitch shift works on files you open, not on YouTube or in simple mode' : 'Pitch and tuning';
@@ -674,7 +713,6 @@ $('#pp').addEventListener('click', () => P.toggle());
 $('#tStart').addEventListener('click', () => commands.toStart.run());
 $('#tBack').addEventListener('click', () => back());
 $('#tFwd').addEventListener('click', () => forward());
-$('#speedRead').addEventListener('click', () => fx.toggle('speed'));
 $('#pitchRead').addEventListener('click', () => fx.toggle('tuning'));
 $('#openFx').addEventListener('click', () => fx.toggle());
 $('#mkS').addEventListener('click', () => addMarkerNow('S'));
@@ -899,7 +937,7 @@ function bindSettings() {
   step.value = S.step; ostep.textContent = S.step + ' s';
   step.oninput = () => { S.step = +step.value; ostep.textContent = S.step + ' s'; app.save(); pedals.refreshActionLabels(); };
   const sp = $('#speeds'); sp.value = S.speeds;
-  sp.onchange = () => { S.speeds = sp.value; app.save(); renderPresets(); renderToolbar(); };
+  sp.onchange = () => { S.speeds = sp.value; app.save(); renderToolbar(); };
   const cp = $('#clickPlays'); cp.checked = !!S.clickPlays; cp.onchange = () => { S.clickPlays = cp.checked; app.save(); };
   const fp = $('#followPlay'); fp.checked = !!S.followPlay; fp.onchange = () => { S.followPlay = fp.checked; app.save(); };
   const bpb = $('#bpb'), obpb = $('#o-bpb');
@@ -909,13 +947,6 @@ function bindSettings() {
   sd.onchange = () => { S.stemDevice = sd.value; app.save(); };
   renderStemUsage();
   renderNoteUsage();
-}
-// MuScriptor's size (desktop app)
-{
-  const sel = $('#msSize');
-  $('#msSizeField').hidden = !(app.desktop && app.desktop.muscriptor);
-  sel.value = S.muscriptorSize === 'small' ? 'small' : 'medium';
-  sel.addEventListener('change', () => { S.muscriptorSize = sel.value; app.save(); });
 }
 function renderNoteUsage() {
   const u = app.transcription ? app.transcription.usage() : { count: 0, bytes: 0 };
@@ -953,7 +984,7 @@ $('#reset').addEventListener('click', () => {
   const fresh = defaultsKeeping(S, keep);
   for (const k of Object.keys(S)) delete S[k];
   Object.assign(S, fresh); app.save();
-  bindSettings(); renderPresets(); renderToolbar(); pedals.reset();
+  bindSettings(); renderToolbar(); pedals.reset();
   doc.defaultBeats = S.beatsPerBar; view.dirty = true;
   app.toast('Defaults restored', 'Taught voicings, input choice and keys kept');
 });
@@ -1026,7 +1057,7 @@ app.on('pedals', () => {
 app.disclosures = initDisclosures();
 const spec = initSpectrum(app);
 initTranscribe(app);
-bindSettings(); renderPresets(); renderToolbar();
+bindSettings(); renderToolbar();
 setTab(S.tab === 'pedals' ? 'pedals' : 'track');
 requestAnimationFrame(frame);
 
