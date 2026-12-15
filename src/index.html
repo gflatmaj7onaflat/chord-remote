@@ -123,6 +123,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
         <button type="button" class="score-tempo" id="scDouble" title="Double time: twice as many beats, double the tempo, the same time signature (Ctrl+Z undoes it)" aria-label="Double time">2×</button>
       </div>
       <label class="score-field">From <select id="scFrom"></select></label>
+      <label class="score-field" hidden>Model <select id="scEngine" title="MuScriptor writes every instrument it hears, each as a part (it takes a while); Basic Pitch writes the notes quickly, as one instrument"><option value="muscriptor">MuScriptor</option><option value="basic">Basic Pitch</option></select></label>
       <label class="score-field">Instrument <select id="scInstr"></select></label>
       <label class="score-field">Key <select id="scKey"></select></label>
       <button type="button" id="scMore" title="The time signature, the shortest note, triplets, and what counts as a note">Rhythm and notes</button>
@@ -429,13 +430,15 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <small data-desc="s-stems">If separating on the graphics card gives odd results or crashes, use the processor: slower, but it always works.</small></label>
   <p class="dim" id="stemUsage"></p>
   <div class="fx-row"><button type="button" id="stemsClear">Delete kept stems</button><button type="button" id="modelClear">Delete the downloaded models</button></div>
-  <small data-desc="s-stems">The models: stem separation (336 MB) and the bar finder (83 MB), each downloaded the first time it’s used.</small>
+  <small data-desc="s-stems">The models: stem separation (336 MB), the bar finder (83 MB) and MuScriptor (340 MB), each downloaded the first time it’s used.</small>
   <h3 data-desc-head="s-gpu">Graphics card</h3>
   <p class="dim" id="gpuStatus"></p>
   <p class="dim small" id="gpuDetail" hidden></p>
   <div class="fx-row" id="gpuRow" hidden><button type="button" id="gpuMode">Switch Vulkan on (restarts)</button></div>
   <small data-desc="s-gpu">A graphics card makes stem separation and finding bars many times faster. Each card is checked against the processor once before it’s trusted.</small>
   <h3 data-desc-head="s-score">Transcription</h3>
+  <label class="field" id="msSizeField"><span>MuScriptor</span><select id="msSize"><option value="medium">Medium: the best (340 MB)</option><option value="small">Small: about three times faster (132 MB)</option></select>
+    <small data-desc="s-score">Both run on the processor. Medium makes fewer mistakes; small is the one to use when medium is too slow.</small></label>
   <p class="dim" id="noteUsage"></p>
   <div class="fx-row"><button type="button" id="notesClear">Delete kept transcriptions</button></div>
   <small data-desc="s-score">Each transcribed recording keeps what the note finder heard (a few MB), so changing the note settings later is instant.</small>

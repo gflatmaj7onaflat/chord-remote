@@ -189,5 +189,31 @@ function wellFormed(xml) {
   check('grand staff MusicXML is well formed', wellFormed(SC.toMusicXML(sc)));
 }
 
+// 10. a horn and piano duo: two parts on the same bars, each with its own staves, clefs and transposition
+{
+  const g0 = SC.makeGrid(bars(4));
+  const horn = play(g0, [[0, 1, 65], [1, 1, 67], [2, 2, 69], [4, 1.5, 72], [5.5, 0.5, 70], [6, 2, 69], [8, 4, 65], [12, 4, 67]], 8);
+  const piano = play(g0, [[0, 2, 53], [0, 2, 57], [0, 2, 60], [2, 2, 48], [4, 4, 46], [4, 4, 53], [4, 4, 62], [8, 4, 53], [8, 4, 57], [12, 4, 48], [12, 4, 55], [12, 4, 64]], 8);
+  const sc = SC.buildScore(null, bars(4), { key: 'auto', meter: 'auto', parts: [
+    { name: 'Horn in F', instrument: 'horn', program: 60, notes: horn },
+    { name: 'Piano', instrument: 'piano', program: 0, notes: piano },
+  ] });
+  check('two parts', sc.parts.length === 2 && sc.parts[0].clefs.join() === 'G' && sc.parts[1].clefs.join() === 'G,F');
+  check('they share the bars', sc.parts.every((pt) => pt.bars.length === sc.bars.length) && sc.parts[0].bars.map((b) => b.beats).join() === sc.parts[1].bars.map((b) => b.beats).join());
+  const both = (fn) => sc.parts.every((pt) => !barsAddUp({ bars: pt.bars, pickup: sc.pickup }).length && fn(pt));
+  check('every bar of both parts adds up', both(() => true));
+  const first = sc.parts[0].bars[0].staves[0].find((a) => a.ps.length);
+  check('the horn is written a fifth above how it sounds', first && first.ps[0] === 65 && first.spelled[0].step === 'C' && first.spelled[0].octave === 5, first && JSON.stringify(first.spelled));
+  check('the piano keeps concert pitch on a grand staff, split at middle C', sc.parts[1].bars[0].staves[1].some((a) => a.ps.join() === '53,57') && sc.parts[1].bars[0].staves[0].some((a) => a.ps.join() === '60'));
+  const xml = SC.toMusicXML(sc);
+  check('duo MusicXML: two parts, the horn transposed, well formed', (xml.match(/<score-part /g) || []).length === 2 && /<part id="P2">/.test(xml) && /<transpose><diatonic>-4<\/diatonic><chromatic>-7<\/chromatic><\/transpose>/.test(xml) && wellFormed(xml));
+  const mid = SC.toMidi(sc, null, { quantized: true });
+  let progs = [], chans = new Set();
+  for (let i = 0; i + 1 < mid.length; i++) { if ((mid[i] & 0xf0) === 0xc0 && mid[i - 1] === 0) progs.push([mid[i] & 15, mid[i + 1]]); }
+  check('duo MIDI: a channel and a sound for each', progs.length === 2 && progs[0][1] === 60 && progs[1][1] === 0 && progs[0][0] !== progs[1][0], JSON.stringify(progs));
+  const slice = SC.toMusicXML(sc, { from: 1, to: 2 });
+  check('a stretch of a duo is a duo', (slice.match(/<measure /g) || []).length === 4 && wellFormed(slice));
+}
+
 console.log(failed ? `${failed} check(s) failed` : 'all score checks passed');
 process.exit(failed ? 1 : 0);

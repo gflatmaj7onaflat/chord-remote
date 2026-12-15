@@ -336,39 +336,52 @@ function autoClefs(notes) {
   return ['G'];
 }
 
+/** One staff for a voice: treble, or treble an octave down for a low one. */
+function oneStaff(notes) {
+  const ps = notes.map((n) => n.p).sort((a, b) => a - b);
+  return [ps.length && ps[ps.length >> 1] < 57 ? 'G8' : 'G'];
+}
+
 /**
  * Everything the writers need. opts: { instrument, key ('auto' or { fifths, mode }), sub, triplets,
- * meter ('auto' | 'simple' | 'compound'), single, title }.
+ * meter ('auto' | 'simple' | 'compound'), single, title, parts }. parts, for a score of several
+ * instruments: [{ name, instrument (an INSTRUMENTS id or entry), program, single, notes }]; each is written
+ * on staves of its own, and they share the bars, the key, the time and the pickup. The first part's staves
+ * are also at the top level (clefs, bars[i].staves, …), as for a score of one.
  */
 export function buildScore(notesIn, bars, opts = {}) {
-  const ins = instrument(opts.instrument);
-  const notes = notesIn.filter((n) => n.t1 > n.t0);
-  if (!notes.length) return null;
-  const from = Math.min(...notes.map((n) => n.t0)), to = Math.max(...notes.map((n) => n.t1));
+  const given = opts.parts || [{ instrument: opts.instrument, single: opts.single, notes: notesIn }];
+  const parts = given.map((p) => ({ ...p, ins: typeof p.instrument === 'object' && p.instrument ? p.instrument : instrument(p.instrument), notes: (p.notes || []).filter((n) => n.t1 > n.t0) })).filter((p) => p.notes.length);
+  const all = parts.flatMap((p) => p.notes);
+  if (!all.length) return null;
+  let from = Infinity, to = -Infinity;
+  for (const n of all) { if (n.t0 < from) from = n.t0; if (n.t1 > to) to = n.t1; }
   const grid = makeGrid(bars, from, to);
   if (!grid) return null;
-  const key = opts.key && opts.key !== 'auto' ? opts.key : estimateKey(notes);
-  const clefs = ins.clefs || autoClefs(notes);
-  // the staves first (a grand staff splits at middle C), then each staff's rhythm on its own: a melody's
-  // triplets over a bass line's eighths are written so
+  const key = opts.key && opts.key !== 'auto' ? opts.key : estimateKey(all);
+  // each part's staves first (a grand staff splits at middle C), then each staff's rhythm on its own: a
+  // melody's triplets over a bass line's eighths are written so
   const split = 60;
-  const byStaff = clefs.map(() => []);
-  for (const n of notes) byStaff[clefs.length > 1 && n.p < split ? 1 : 0].push(n);
+  for (const p of parts) {
+    p.clefs = p.ins.clefs || (p.ins.oneStaff ? oneStaff(p.notes) : autoClefs(p.notes));
+    p.byStaff = p.clefs.map(() => []);
+    for (const n of p.notes) p.byStaff[p.clefs.length > 1 && n.p < split ? 1 : 0].push(n);
+  }
   let compound = opts.meter === 'compound';
   const qopts = (c) => ({ sub: opts.sub || 4, triplets: opts.triplets !== false, compound: c });
-  let qs = byStaff.map((ns) => quantize(ns, grid, qopts(compound)));
+  for (const p of parts) p.qs = p.byStaff.map((ns) => quantize(ns, grid, qopts(compound)));
   if (opts.meter === 'auto') {
+    const qs = parts.flatMap((p) => p.qs);
     const share = qs.reduce((a, q) => a + q.tripletShare * q.notes.length, 0) / Math.max(1, qs.reduce((a, q) => a + q.notes.length, 0));
-    if (share >= 0.6) { compound = true; qs = byStaff.map((ns) => quantize(ns, grid, qopts(true))); }
+    if (share >= 0.6) { compound = true; for (const p of parts) p.qs = p.byStaff.map((ns) => quantize(ns, grid, qopts(true))); }
   }
-  const q = { notes: qs.flatMap((x) => x.notes).sort((a, b) => a.on - b.on || a.p - b.p) };
-  const staves = qs.map((x) => x.notes);
-  const single = opts.single != null ? opts.single : ins.single;
+  const qn = parts.flatMap((p) => p.qs.flatMap((x) => x.notes));
+  if (!qn.length) return null;
   // the bars that hold music: from the first marked one (or the pickup) to the one the music ends in
-  const lastTick = Math.max(...q.notes.map((n) => n.off));
+  let lastTick = -Infinity, firstTick = Infinity;
+  for (const n of qn) { if (n.off > lastTick) lastTick = n.off; if (n.on < firstTick) firstTick = n.on; }
   let nBars = grid.bars.length;
   while (nBars > 1 && grid.bars[nBars - 1].b0 * TPB >= lastTick) nBars--;
-  const firstTick = Math.min(...q.notes.map((n) => n.on));
   let start = 0;
   while (start < nBars - 1 && grid.bars[start].lead && (grid.bars[start].b0 + grid.bars[start].beats) * TPB <= firstTick) start++;
   const bars2 = grid.bars.slice(start, nBars);
@@ -376,76 +389,100 @@ export function buildScore(notesIn, bars, opts = {}) {
   let pickup = 0;
   if (bars2[0].lead) pickup = Math.max(0, Math.min(bars2[0].beats - 1, Math.floor((firstTick - bars2[0].b0 * TPB) / TPB)));
   const implicit = pickup > 0 || (!bars2[0].lead && bars2.length > 1 && bars2[0].beats < bars2[1].beats);
-  const T = ins.transpose || { chromatic: 0, diatonic: 0, fifths: 0 };
-  let wf = key.fifths + T.fifths;
-  if (wf > 6) wf -= 12; else if (wf < -6) wf += 12;
   // the tempo marking: the typical beat over the first bars
   const spans = [];
   for (const b of bars2.slice(0, 9)) for (let k = 0; k < b.beats; k++) spans.push(b.bt[k + 1] - b.bt[k]);
   spans.sort((a, b) => a - b);
   const out = {
-    title: opts.title || '', instrument: ins, clefs, compound, key, written: { fifths: wf, mode: key.mode }, transpose: T,
-    grid, start, pickup, implicit, bars: [], played: [],
+    title: opts.title || '', compound, key, grid, start, pickup, implicit, bars: [], played: [], parts: [],
     tempo: Math.round(60 / spans[spans.length >> 1]),
   };
-  const staffChords = staves.map((ns) => chordsOf(ns, { gap: compound ? 2 : 3 }));
-  const staffDiv = qs.map((x) => x.div);
-  if (single) for (const cs of staffChords) for (const c of cs) if (c.ps.length > 1) c.ps = [c.notes.reduce((a, b) => (b.a > a.a ? b : a)).p];
-  // what the score shows, as notes (for MIDI): each chord's notes last as long as the chord
-  for (const cs of staffChords) for (const c of cs) for (const p of c.ps) out.played.push({ on: c.on, off: c.off, p, a: (c.notes.find((n) => n.p === p) || c.notes[0]).a });
-  out.played.sort((x, y) => x.on - y.on || x.p - y.p);
-  for (let i = 0; i < bars2.length; i++) {
-    const b = bars2[i], s0 = b.b0 * TPB, e0 = s0 + b.beats * TPB;
-    const bar = { index: start + i, t0: b.t0, t1: b.t1, beats: b.beats, staves: [] };
-    for (let st = 0; st < staffChords.length; st++) {
-      const cs = staffChords[st], div = Array.from(staffDiv[st].subarray(b.b0, b.b0 + b.beats + 1));
-      const inBar = [];
-      for (const c of cs) {
-        if (c.off <= s0 || c.on >= e0) continue;
-        inBar.push({ s: Math.max(c.on, s0) - s0, e: Math.min(c.off, e0) - s0, ps: c.ps, tieIn: c.on < s0, tieOut: c.off > e0 });
+  for (const p of parts) {
+    const ins = p.ins, T = ins.transpose || { chromatic: 0, diatonic: 0, fifths: 0 };
+    let wf = key.fifths + T.fifths;
+    if (wf > 6) wf -= 12; else if (wf < -6) wf += 12;
+    const part = { name: p.name || '', abbr: p.abbr || '', instrument: ins, program: p.program != null ? p.program : ins.program || 0, clefs: p.clefs, transpose: T, written: { fifths: wf, mode: key.mode }, bars: [], played: [], src: p.notes };
+    const staffChords = p.qs.map((x) => chordsOf(x.notes, { gap: compound ? 2 : 3 }));
+    const staffDiv = p.qs.map((x) => x.div);
+    const single = p.single != null ? p.single : ins.single;
+    if (single) for (const cs of staffChords) for (const c of cs) if (c.ps.length > 1) c.ps = [c.notes.reduce((a, b) => (b.a > a.a ? b : a)).p];
+    // what the score shows, as notes (for MIDI): each chord's notes last as long as the chord
+    for (const cs of staffChords) for (const c of cs) for (const pp of c.ps) part.played.push({ on: c.on, off: c.off, p: pp, a: (c.notes.find((n) => n.p === pp) || c.notes[0]).a });
+    part.played.sort((x, y) => x.on - y.on || x.p - y.p);
+    for (let i = 0; i < bars2.length; i++) {
+      const b = bars2[i], s0 = b.b0 * TPB, e0 = s0 + b.beats * TPB;
+      const bar = { index: start + i, t0: b.t0, t1: b.t1, beats: b.beats, staves: [] };
+      for (let st = 0; st < staffChords.length; st++) {
+        const cs = staffChords[st], div = Array.from(staffDiv[st].subarray(b.b0, b.b0 + b.beats + 1));
+        const inBar = [];
+        for (const c of cs) {
+          if (c.off <= s0 || c.on >= e0) continue;
+          inBar.push({ s: Math.max(c.on, s0) - s0, e: Math.min(c.off, e0) - s0, ps: c.ps, tieIn: c.on < s0, tieOut: c.off > e0 });
+        }
+        bar.staves.push(layoutBar(inBar, b.beats, div, compound, i === 0 ? pickup : 0));
       }
-      bar.staves.push(layoutBar(inBar, b.beats, div, compound, i === 0 ? pickup : 0));
+      part.bars.push(bar);
     }
-    out.bars.push(bar);
-  }
-  // spelling: written pitches in the written key; a chromatic note in a single line leans toward its next note
-  for (let st = 0; st < clefs.length; st++) {
-    const seq = [];
-    for (const bar of out.bars) for (const a of bar.staves[st]) if (a.ps.length) seq.push(a);
-    seq.forEach((a, i) => {
-      const next = seq.slice(i + 1).find((x) => !x.tieIn);
-      a.spelled = a.ps.map((p) => {
-        const w = p + T.chromatic;
-        let lean = 0;
-        if (a.ps.length === 1 && next && next.ps.length === 1) { const d = next.ps[0] - p; lean = d === 1 ? 1 : d === -1 ? -1 : 0; }
-        return spell(w, wf, key.mode, lean);
+    // spelling: written pitches in the written key; a chromatic note in a single line leans toward its next note
+    for (let st = 0; st < part.clefs.length; st++) {
+      const seq = [];
+      for (const bar of part.bars) for (const a of bar.staves[st]) if (a.ps.length) seq.push(a);
+      seq.forEach((a, i) => {
+        const next = seq.slice(i + 1).find((x) => !x.tieIn);
+        a.spelled = a.ps.map((pp) => {
+          const w = pp + T.chromatic;
+          let lean = 0;
+          if (a.ps.length === 1 && next && next.ps.length === 1) { const d = next.ps[0] - pp; lean = d === 1 ? 1 : d === -1 ? -1 : 0; }
+          return spell(w, wf, key.mode, lean);
+        });
       });
-    });
+    }
+    out.parts.push(part);
   }
+  // the first part at the top level, as a score of one
+  const p0 = out.parts[0];
+  Object.assign(out, { instrument: p0.instrument, clefs: p0.clefs, transpose: p0.transpose, written: p0.written, bars: p0.bars });
+  out.played = out.parts.flatMap((p) => p.played).sort((x, y) => x.on - y.on || x.p - y.p);
   return out;
 }
 
 // ------------------------------------------------------------------ MusicXML
 const xesc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const CLEF = { G: ['G', 2, 0], F: ['F', 4, 0], G8: ['G', 2, -1], F8: ['F', 4, -1] };
+const CLEF = { G: ['G', 2, 0], F: ['F', 4, 0], G8: ['G', 2, -1], F8: ['F', 4, -1], C3: ['C', 3, 0] };
 const ACC = { '-2': 'flat-flat', '-1': 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp' };
 
 /** The score as a MusicXML 4.0 partwise document; from…to (bar indices) writes just those bars, as a score of their own. */
 export function toMusicXML(sc, { date, from = 0, to = sc.bars.length - 1 } = {}) {
   const divisions = sc.compound ? TPB * 2 / 3 : TPB; // ticks per quarter note
   const beatType = sc.compound ? 8 : 4, timeBeats = (b) => (sc.compound ? b * 3 : b);
+  const parts = sc.parts && sc.parts.length ? sc.parts : [{ name: '', instrument: sc.instrument, program: sc.instrument.program, clefs: sc.clefs, transpose: sc.transpose, written: sc.written, bars: sc.bars }];
   const L = [];
   L.push('<?xml version="1.0" encoding="UTF-8" standalone="no"?>');
   L.push('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">');
   L.push('<score-partwise version="4.0">');
   if (sc.title) L.push(`<work><work-title>${xesc(sc.title)}</work-title></work>`);
   L.push(`<identification><encoding><software>Chord Feature</software>${date ? `<encoding-date>${date}</encoding-date>` : ''}</encoding></identification>`);
-  const partName = sc.instrument.id === 'auto' ? 'Transcription' : sc.instrument.label.replace(/ \(.*\)$/, '');
-  L.push(`<part-list><score-part id="P1"><part-name>${xesc(partName)}</part-name><score-instrument id="P1-I1"><instrument-name>${xesc(partName)}</instrument-name></score-instrument><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>${(sc.instrument.program || 0) + 1}</midi-program></midi-instrument></score-part></part-list>`);
-  L.push('<part id="P1">');
-  const nStaves = sc.clefs.length;
+  L.push('<part-list>');
+  parts.forEach((pt, k) => {
+    const id = `P${k + 1}`;
+    const name = pt.name || (pt.instrument.id === 'auto' ? 'Transcription' : pt.instrument.label.replace(/ \(.*\)$/, ''));
+    const abbr = pt.abbr || name.split(/\s+/).map((w) => w.slice(0, w.length > 4 ? 3 : w.length)).join(' ') + '.';
+    L.push(`<score-part id="${id}"><part-name>${xesc(name)}</part-name>${parts.length > 1 ? `<part-abbreviation>${xesc(abbr)}</part-abbreviation>` : ''}<score-instrument id="${id}-I1"><instrument-name>${xesc(name)}</instrument-name></score-instrument><midi-instrument id="${id}-I1"><midi-channel>${k >= 9 ? k + 2 : k + 1}</midi-channel><midi-program>${(pt.program || 0) + 1}</midi-program></midi-instrument></score-part>`);
+  });
+  L.push('</part-list>');
+  parts.forEach((pt, k) => {
+    L.push(`<part id="P${k + 1}">`);
+    writePart(L, sc, pt, k, { from, to, divisions, beatType, timeBeats });
+    L.push('</part>');
+  });
+  L.push('</score-partwise>');
+  return L.join('\n');
+}
+
+function writePart(L, sc, pt, k, { from, to, divisions, beatType, timeBeats }) {
+  const nStaves = pt.clefs.length;
   let prevBeats = null;
-  sc.bars.forEach((bar, i) => {
+  pt.bars.forEach((bar, i) => {
     if (i < from || i > to) return;
     const first = i === from;
     const pickupBar = i === 0 && sc.implicit;
@@ -454,18 +491,18 @@ export function toMusicXML(sc, { date, from = 0, to = sc.bars.length - 1 } = {})
     const attrs = [];
     if (first) {
       attrs.push(`<divisions>${divisions}</divisions>`);
-      attrs.push(`<key><fifths>${sc.written.fifths}</fifths><mode>${sc.written.mode}</mode></key>`);
+      attrs.push(`<key><fifths>${pt.written.fifths}</fifths><mode>${pt.written.mode}</mode></key>`);
     }
     // a pickup bar shows the time of the bars after it
-    const shown = pickupBar && sc.bars[1] ? sc.bars[1].beats : bar.beats;
+    const shown = pickupBar && pt.bars[1] ? pt.bars[1].beats : bar.beats;
     if (shown !== prevBeats) attrs.push(`<time><beats>${timeBeats(shown)}</beats><beat-type>${beatType}</beat-type></time>`);
     if (first) {
       if (nStaves > 1) attrs.push(`<staves>${nStaves}</staves>`);
-      sc.clefs.forEach((c, k) => {
+      pt.clefs.forEach((c, j) => {
         const [sign, line, oct] = CLEF[c];
-        attrs.push(`<clef${nStaves > 1 ? ` number="${k + 1}"` : ''}><sign>${sign}</sign><line>${line}</line>${oct ? `<clef-octave-change>${oct}</clef-octave-change>` : ''}</clef>`);
+        attrs.push(`<clef${nStaves > 1 ? ` number="${j + 1}"` : ''}><sign>${sign}</sign><line>${line}</line>${oct ? `<clef-octave-change>${oct}</clef-octave-change>` : ''}</clef>`);
       });
-      const T = sc.transpose;
+      const T = pt.transpose;
       if (T.chromatic) {
         const oct = Math.floor(T.chromatic / 12), ch = T.chromatic - 12 * oct, di = T.diatonic - 7 * oct;
         attrs.push(`<transpose><diatonic>${-di}</diatonic><chromatic>${-ch}</chromatic>${oct ? `<octave-change>${-oct}</octave-change>` : ''}</transpose>`);
@@ -473,13 +510,13 @@ export function toMusicXML(sc, { date, from = 0, to = sc.bars.length - 1 } = {})
     }
     prevBeats = shown;
     if (attrs.length) L.push(`<attributes>${attrs.join('')}</attributes>`);
-    if (i === 0) L.push(`<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>${sc.compound ? '<beat-unit-dot/>' : ''}<per-minute>${sc.tempo}</per-minute></metronome></direction-type><sound tempo="${sc.compound ? Math.round(sc.tempo * 1.5) : sc.tempo}"/></direction>`);
+    if (i === 0 && k === 0) L.push(`<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit>${sc.compound ? '<beat-unit-dot/>' : ''}<per-minute>${sc.tempo}</per-minute></metronome></direction-type><sound tempo="${sc.compound ? Math.round(sc.tempo * 1.5) : sc.tempo}"/></direction>`);
     bar.staves.forEach((atoms, st) => {
       if (st > 0) L.push(`<backup><duration>${barTicks(bar, i === 0 ? sc.pickup : 0)}</duration></backup>`);
       const voice = st * 4 + 1;
       const staffTag = nStaves > 1 ? `<staff>${st + 1}</staff>` : '';
       // accidentals: what each line or space currently means, starting from the key signature
-      const keyAlter = keyAlters(sc.written.fifths), state = new Map();
+      const keyAlter = keyAlters(pt.written.fifths), state = new Map();
       for (const a of atoms) {
         if (a.measureRest) { L.push(`<note><rest measure="yes"/><duration>${a.d}</duration><voice>${voice}</voice>${staffTag}</note>`); continue; }
         const tm = a.tuplet ? '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>' : '';
@@ -497,7 +534,7 @@ export function toMusicXML(sc, { date, from = 0, to = sc.bars.length - 1 } = {})
           const ties = (a.tieIn ? '<tie type="stop"/>' : '') + (a.tieOut ? '<tie type="start"/>' : '');
           const tied = (a.tieIn ? '<tied type="stop"/>' : '') + (a.tieOut ? '<tied type="start"/>' : '');
           const tup = j === 0 ? (a.tupletStart ? '<tuplet type="start" bracket="yes"/>' : '') + (a.tupletStop ? '<tuplet type="stop"/>' : '') : '';
-          const beams = j === 0 && a.beams ? a.beams.map((b, k) => `<beam number="${k + 1}">${b}</beam>`).join('') : '';
+          const beams = j === 0 && a.beams ? a.beams.map((b, q) => `<beam number="${q + 1}">${b}</beam>`).join('') : '';
           const pitch = `<pitch><step>${sp.step}</step>${sp.alter ? `<alter>${sp.alter}</alter>` : ''}<octave>${sp.octave}</octave></pitch>`;
           const notations = tied + tup ? `<notations>${tied}${tup}</notations>` : '';
           L.push(`<note>${j ? '<chord/>' : ''}${pitch}<duration>${a.d}</duration>${ties}<voice>${voice}</voice>${type}${acc}${tm}${staffTag}${beams}${notations}</note>`);
@@ -506,8 +543,6 @@ export function toMusicXML(sc, { date, from = 0, to = sc.bars.length - 1 } = {})
     });
     L.push('</measure>');
   });
-  L.push('</part>', '</score-partwise>');
-  return L.join('\n');
 }
 
 const barTicks = (bar, pickup) => (bar.beats - pickup) * TPB;
@@ -594,8 +629,10 @@ export function toMidi(sc, notesIn, { quantized = true } = {}) {
     const gb = grid.bars[sc.start + i], k0 = i === 0 ? sc.pickup || 0 : 0, len = gb.beats - k0;
     return { pos0: gb.b0 + k0, len, quarters: len * perQ, num: sc.compound ? len * 3 : len, den: sc.compound ? 8 : 4 };
   });
-  const notes = quantized
-    ? sc.played.map((n) => ({ s: n.on / TPB, e: n.off / TPB, p: n.p, a: n.a }))
-    : notesIn.map((n) => ({ s: beatPos(grid, n.t0), e: beatPos(grid, n.t1), p: n.p, a: n.a == null ? 0.7 : n.a }));
-  return midiFile({ grid, measures, title: sc.title, key: sc.key, tracks: [{ program: sc.instrument.program || 0, notes }] });
+  const asPlayed = (ns) => ns.map((n) => ({ s: beatPos(grid, n.t0), e: beatPos(grid, n.t1), p: n.p, a: n.a == null ? 0.7 : n.a }));
+  const parts = sc.parts && sc.parts.length > 1 ? sc.parts : null;
+  const tracks = parts
+    ? parts.map((pt) => ({ program: pt.program || 0, notes: quantized ? pt.played.map((n) => ({ s: n.on / TPB, e: n.off / TPB, p: n.p, a: n.a })) : asPlayed(pt.src) }))
+    : [{ program: sc.instrument.program || 0, notes: quantized ? sc.played.map((n) => ({ s: n.on / TPB, e: n.off / TPB, p: n.p, a: n.a })) : asPlayed(notesIn) }];
+  return midiFile({ grid, measures, title: sc.title, key: sc.key, tracks });
 }

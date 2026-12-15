@@ -163,8 +163,11 @@ ipcMain.handle('gpu:mode', (e, mode) => {
   return true;
 });
 
+// MuScriptor: every instrument as notes (desktop/transcriber.js)
+const transcriber = require('./transcriber').init({ fromApp: (e) => fromApp(e), modelDir });
+
 ipcMain.handle('models:delete', async (e) => {
-  if (!fromApp(e)) return false;
+  if (!fromApp(e) || transcriber.busy()) return false;
   await fs.promises.rm(modelDir(), { recursive: true, force: true });
   return true;
 });

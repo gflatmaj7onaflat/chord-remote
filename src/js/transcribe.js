@@ -8,6 +8,8 @@ import * as BP from './basicpitch.js';
 import * as SC from './score.js';
 import * as BARS from './bars.js';
 import * as MX from './musicxml.js';
+import * as PARTS from './parts.js';
+import { groupOfProgram, DRUMS_GROUP } from '../../desktop/mt3.mjs';
 import * as store from './notestore.js';
 import { decode44 } from './audiofile.js';
 import { fingerprint } from './project.js';
@@ -21,7 +23,7 @@ const BEAT_MODEL = {
   web: { url: 'https://huggingface.co/musetric/beat-this-onnx/resolve/main/beat_this.onnx', size: 83143431, sha256: '078572af6ca47741e06a82d09525d13c793eaa8e311a8cf15e831dcd7e73f218', cache: true, host: 'Hugging Face' },
 };
 const VERDICTS = 'chordRemote.gpuVerdicts';
-export const SCORE_DEFAULTS = { instrument: 'auto', key: 'auto', sub: 4, triplets: true, meter: 'auto', single: null, onset: 0.5, frame: 0.3, minLenMs: 128, source: 'mix', barBeats: 'same' };
+export const SCORE_DEFAULTS = { instrument: 'auto', key: 'auto', sub: 4, triplets: true, meter: 'auto', single: null, onset: 0.5, frame: 0.3, minLenMs: 128, source: 'mix', barBeats: 'same', engine: 'muscriptor', groups: null };
 // beats in a bar: 'same' (one time signature, the one heard most), 'heard' (as heard: it may change), or a number
 const BAR_BEATS = [['same', 'One throughout'], [2, '2 beats'], [3, '3 beats'], [4, '4 beats'], [5, '5 beats'], [6, '6 beats'], [7, '7 beats'], ['heard', 'As heard (may change)']];
 const KEYS = [];
@@ -110,8 +112,26 @@ export function initTranscribe(app) {
   });
 
   // ------------------------------------------------------------ settings
-  const instrSel = $('#scInstr'), keySel = $('#scKey'), fromSel = $('#scFrom');
-  instrSel.innerHTML = SC.INSTRUMENTS.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('');
+  const instrSel = $('#scInstr'), keySel = $('#scKey'), fromSel = $('#scFrom'), engineSel = $('#scEngine');
+  // the model: MuScriptor (every instrument, in the desktop app) or Basic Pitch (notes, quickly)
+  const MS = app.desktop && app.desktop.muscriptor;
+  const engine = () => (MS && T.settings.engine !== 'basic' ? 'muscriptor' : 'basic');
+  /** What the notes on hand came from: 'muscriptor' or 'basic'. */
+  const heardBy = () => (T.meta && T.meta.engine === 'muscriptor' ? 'muscriptor' : 'basic');
+  function instrOptions() {
+    if (engine() === 'muscriptor') {
+      // MuScriptor: every instrument it hears, one, or several (each becomes a part of the score)
+      const g = T.settings.groups;
+      const several = g && g.length > 1 ? `<option value="custom">${esc(g.map(PARTS.nameOf).join(', '))}</option>` : '';
+      instrSel.innerHTML = '<option value="all">Every instrument</option>' + several + PARTS.CHOICES.map((c) => `<option value="g${c.id}">${esc(c.name)}</option>`).join('') + '<option value="several">Several…</option>';
+      instrSel.value = !g || !g.length ? 'all' : g.length > 1 ? 'custom' : 'g' + g[0];
+      instrSel.title = 'The instruments to write: each becomes a part. Choosing them also tells MuScriptor what to listen for (transcribe again).';
+    } else {
+      instrSel.innerHTML = SC.INSTRUMENTS.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('');
+      instrSel.value = T.settings.instrument;
+      instrSel.title = 'The staff and the range of notes';
+    }
+  }
   function keyOptions() {
     const auto = T.score && T.settings.key === 'auto' ? ` (${SC.keyName(T.score.key.fifths, T.score.key.mode)})` : '';
     keySel.innerHTML = `<option value="auto">Automatic${esc(auto)}</option>` + KEYS.map((k) => `<option value="${k.id}">${esc(SC.keyName(k.fifths, k.mode))}</option>`).join('');
@@ -125,8 +145,9 @@ export function initTranscribe(app) {
     fromSel.title = stems.length ? 'What to transcribe: the whole recording, or one stem' : 'Separate the stems (Fx → Stems) to transcribe just one instrument';
   }
   function showSettings() {
-    instrSel.value = T.settings.instrument;
-    keyOptions(); fromOptions();
+    engineSel.closest('label').hidden = !MS;
+    engineSel.value = engine();
+    instrOptions(); keyOptions(); fromOptions();
   }
   function setSetting(k, v, { redecode } = {}) {
     T.settings[k] = v;
@@ -134,7 +155,39 @@ export function initTranscribe(app) {
     app.persist();
     if (redecode) decode(); else rebuild();
   }
-  instrSel.addEventListener('change', () => setSetting('instrument', instrSel.value, { redecode: true }));
+  const saveSettings = () => { S.score = Object.assign({}, T.settings); app.save(); app.persist(); };
+  function setGroups(groups) {
+    T.settings.groups = groups && groups.length ? [...new Set(groups)].sort((a, b) => a - b) : null;
+    saveSettings(); instrOptions();
+    rebuild(); // the parts on hand follow at once; transcribing again listens for just these
+  }
+  instrSel.addEventListener('change', () => {
+    if (engine() === 'basic') { setSetting('instrument', instrSel.value, { redecode: true }); return; }
+    const v = instrSel.value;
+    if (v === 'all') setGroups(null);
+    else if (v === 'custom') return;
+    else if (v === 'several') chooseSeveral();
+    else setGroups([+v.slice(1)]);
+  });
+  /** Several instruments: a list to tick. */
+  function chooseSeveral() {
+    const r = instrSel.getBoundingClientRect(), on = new Set(T.settings.groups || []);
+    // the instruments heard last time first
+    const heardGroups = new Set((T.notes || []).map((n) => n.g).filter((g) => g != null));
+    const list = [...PARTS.CHOICES].sort((a, b) => (heardGroups.has(b.id) ? 1 : 0) - (heardGroups.has(a.id) ? 1 : 0) || a.name.localeCompare(b.name));
+    app.pop.show(r.left, r.bottom, `<h4>Instruments to write</h4>
+      <div class="pop-list">${list.map((c) => `<label class="check"><input type="checkbox" value="${c.id}"${on.has(c.id) ? ' checked' : ''}> ${esc(c.name)}${heardGroups.has(c.id) ? ' <span class="dim">heard</span>' : ''}</label>`).join('')}</div>
+      <p class="fx-note">Each becomes a part of the score. MuScriptor listens for just these when you transcribe again.</p>
+      <div class="row"><button type="button" data-all>Every instrument</button><button type="button" class="primary" data-ok>Done</button></div>`, (el) => {
+      el.querySelector('[data-ok]').onclick = () => { setGroups([...el.querySelectorAll('input:checked')].map((x) => +x.value)); app.pop.close(); };
+      el.querySelector('[data-all]').onclick = () => { setGroups(null); app.pop.close(); };
+    });
+    app.pop.onClose = () => instrOptions(); // closed without Done: the list shows what's chosen
+  }
+  engineSel.addEventListener('change', () => {
+    T.settings.engine = engineSel.value; saveSettings();
+    instrOptions(); say();
+  });
   keySel.addEventListener('change', () => {
     const k = KEYS.find((x) => x.id === keySel.value);
     setSetting('key', k ? { fifths: k.fifths, mode: k.mode } : 'auto');
@@ -149,11 +202,13 @@ export function initTranscribe(app) {
       <label>Time signature<select data-k="barBeats">${BAR_BEATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
       <label>Beats<select data-k="meter"><option value="auto">Automatic</option><option value="simple">Split in two (4/4, 3/4…)</option><option value="compound">Split in three (6/8, 12/8…)</option></select></label>
       <label class="check"><input type="checkbox" data-k="triplets"${s.triplets ? ' checked' : ''}> Triplets where they’re played</label>
+      <div class="pop-group"${heardBy() === 'muscriptor' ? ' hidden' : ''}>
       <label class="check"><input type="checkbox" data-k="single"${single ? ' checked' : ''}> One note at a time</label>
       <label>Split notes at softer attacks <input type="range" data-k="onset" min="0.25" max="0.85" step="0.05" value="${s.onset}"></label>
       <label>Notes heard less surely <input type="range" data-k="frame" min="0.15" max="0.6" step="0.05" value="${0.75 - s.frame}"></label>
       <label>Shortest note heard <output>${Math.round(s.minLenMs)} ms</output><input type="range" data-k="minLenMs" min="40" max="300" step="4" value="${s.minLenMs}"></label>
-      <p class="fx-note">One time signature throughout lays the bars again at a steady count; as heard, a loud hit can start a bar of its own. The sliders change what counts as a note. Further right: more notes.</p>
+      </div>
+      <p class="fx-note">One time signature throughout lays the bars again at a steady count; as heard, a loud hit can start a bar of its own.${heardBy() === 'muscriptor' ? '' : ' The sliders change what counts as a note. Further right: more notes.'}</p>
       <div class="row"><button type="button" data-reset>Defaults</button><button type="button" class="primary" data-ok>Done</button></div>`, (el) => {
       el.querySelector('[data-k=sub]').value = String(s.sub);
       el.querySelector('[data-k=meter]').value = s.meter;
@@ -179,7 +234,7 @@ export function initTranscribe(app) {
       el.querySelector('[data-k=minLenMs]').previousElementSibling.textContent = Math.round(s.minLenMs) + ' ms';
       el.querySelector('[data-ok]').onclick = () => app.pop.close();
       el.querySelector('[data-reset]').onclick = () => {
-        const keep = { instrument: T.settings.instrument, key: T.settings.key, source: T.settings.source, barBeats: T.settings.barBeats };
+        const keep = { instrument: T.settings.instrument, key: T.settings.key, source: T.settings.source, barBeats: T.settings.barBeats, engine: T.settings.engine, groups: T.settings.groups };
         T.settings = Object.assign({}, SCORE_DEFAULTS, keep);
         S.score = Object.assign({}, T.settings); app.save(); app.persist();
         app.pop.close(); decode();
@@ -195,24 +250,44 @@ export function initTranscribe(app) {
     if (j) {
       const pct = (a, b) => (b ? Math.round((100 * a) / b) + ' %' : '');
       if (j.stage === 'prepare') s = j.kind === 'beats' ? 'Finding bars: reading the audio…' : 'Reading the audio…';
-      else if (j.stage === 'download') s = `Downloading the bar finder (${pct(j.loaded, j.bytes)} of ${Math.round(j.bytes / 1e6)} MB), once`;
+      else if (j.stage === 'download') s = `Downloading ${j.by === 'muscriptor' ? 'MuScriptor' : 'the bar finder'} (${pct(j.loaded, j.bytes)} of ${Math.round(j.bytes / 1e6)} MB), once`;
       else if (j.kind === 'beats') s = `Finding bars${j.device === 'gpu' ? ' on the graphics card' : ''}… ${pct(j.done, j.total)}`;
-      else s = `Hearing the notes… ${pct(j.done, j.total)}`;
+      else if (j.by === 'muscriptor') {
+        if (j.stage === 'load') s = 'Starting MuScriptor…';
+        else {
+          // the time left, from the pace so far
+          const per = j.done ? (performance.now() - j.tRun) / j.done : 0, left = per * (j.total - j.done) / 1000;
+          const eta = j.done ? (left > 90 ? `, about ${Math.round(left / 60)} min left` : left > 5 ? `, about ${Math.round(left / 5) * 5} s left` : '') : '';
+          s = `MuScriptor is hearing every instrument… ${pct(j.done, j.total)}${eta}`;
+        }
+      } else s = `Hearing the notes… ${pct(j.done, j.total)}`;
     } else if (T.error) s = T.error;
     else if (T.imported) {
       const I = T.imported, parts = I.score.parts.length;
       s = I.laid ? `${I.name}: ${I.score.count} measures${parts > 1 ? `, ${parts} parts` : ''}, laid on the bars. Transcribe again or close it to go back.` : `${I.name} needs bars to lie on: use Find bars, or add measure markers.`;
+    } else if (T.notes && heardBy() === 'muscriptor') {
+      const src = T.meta && T.meta.source !== 'mix' ? `the ${T.meta.source} stem` : 'the whole mix';
+      const parts = T.score && T.score.parts ? T.score.parts : [];
+      const count = (pt) => pt.src.length.toLocaleString('en');
+      s = parts.length ? parts.map((pt) => `${pt.name} ${count(pt)}`).join(', ') + ` notes from ${src} (MuScriptor)` : `${T.notes.length} notes from ${src} (MuScriptor)`;
+      const want = T.settings.groups, asked = T.meta.groups;
+      if (want && want.length && JSON.stringify(want) !== JSON.stringify(asked || null)) s += '. Transcribe again to listen for just these.';
+      else if (engine() === 'basic') s += '. Transcribe again to hear it with Basic Pitch.';
+      // left to itself it can name an instrument wrongly (a horn as a voice); told what to expect, it rarely does
+      else if (!asked || !asked.length) s += '. Wrong instruments? Choose them under Instrument and transcribe again: it listens better when told.';
     } else if (T.notes) {
       const src = T.meta && T.meta.source !== 'mix' ? `the ${T.meta.source} stem` : 'the whole mix';
       const bars = T.score ? T.score.bars.length : 0;
-      s = `${T.notes.length} notes from ${src}` + (bars ? `, ${bars} bars` : '') + (T.fromProject ? ' (from the project file)' : '');
+      s = `${T.notes.length} notes from ${src}` + (bars ? `, ${bars} bars` : '') + (T.fromProject ? ' (from the project file)' : '') + (engine() === 'muscriptor' && T.meta && !T.fromProject ? '. Transcribe again to hear every instrument with MuScriptor.' : '');
       // one instrument out of a band comes out cleaner from its own stem
-      if (T.meta && T.meta.source === 'mix' && !['auto', 'piano'].includes(T.settings.instrument) && !(app.stems && app.stems.loaded)) s += '. For a cleaner line, transcribe its stem (Fx → Stems).';
+      if (engine() === 'basic' && T.meta && T.meta.source === 'mix' && !['auto', 'piano'].includes(T.settings.instrument) && !(app.stems && app.stems.loaded)) s += '. For a cleaner line, transcribe its stem (Fx → Stems).';
       else if (T.meta && T.settings.source !== T.meta.source && fromSel.value === T.settings.source) s += `. Transcribe again to hear ${T.settings.source === 'mix' ? 'the whole mix' : `the ${T.settings.source} stem`}.`;
     } else if (P.kind === 'yt') s = 'YouTube doesn’t share its audio: open the recording as a file to transcribe it.';
     status.textContent = s;
     status.title = s;
-    $('#scGo').textContent = j ? 'Stop' : T.notes || T.imported ? 'Transcribe again' : 'Transcribe';
+    // the progress on the button too: the status can be narrow
+    const share = j && j.stage === 'run' && j.total ? ` ${Math.round((100 * j.done) / j.total)} %` : j && j.stage === 'download' && j.bytes ? ` ${Math.round((100 * j.loaded) / j.bytes)} %` : '';
+    $('#scGo').textContent = j ? 'Stop' + share : T.notes || T.imported ? 'Transcribe again' : 'Transcribe';
     $('#scGo').classList.toggle('primary', !(T.notes || T.imported) || !!j);
     const can = !!app.media && P.kind === 'audio';
     $('#scGo').disabled = !can;
@@ -242,11 +317,11 @@ export function initTranscribe(app) {
   const verdicts = () => { try { return JSON.parse(localStorage.getItem(VERDICTS) || '{}'); } catch (e) { return {}; } };
 
   /** Mono 22,050 Hz audio of the mix or a stem; rate > 1 plays it a little fast to undo a flat tuning. */
-  async function audio22(source, rate = 1) {
+  async function audio22(source, rate = 1, sr = 22050) {
     let L, R;
     if (source === 'mix') [L, R] = await decode44(app.mediaFile);
     else { const st = await app.stems.stems44(); [L, R] = st[source]; }
-    const ctx = new OfflineAudioContext(1, Math.max(1, Math.ceil(L.length / 2 / rate)), 22050);
+    const ctx = new OfflineAudioContext(1, Math.max(1, Math.ceil((L.length * sr) / 44100 / rate)), sr);
     const buf = ctx.createBuffer(2, L.length, 44100);
     buf.copyToChannel(L, 0); buf.copyToChannel(R, 1);
     const src = ctx.createBufferSource();
@@ -276,7 +351,7 @@ export function initTranscribe(app) {
     });
   }
   function endJob() { if (T.job && T.job.worker) T.job.worker.terminate(); T.job = null; say(); }
-  function stop() { const j = T.job; if (!j) return; if (j.reject) j.reject(new Error('stopped')); endJob(); }
+  function stop() { const j = T.job; if (!j) return; if (j.cancel) j.cancel(); if (j.reject) j.reject(new Error('stopped')); endJob(); }
 
   /** Find bars: measure markers on the downbeats, with the beats in between. */
   async function findBars() {
@@ -345,22 +420,26 @@ export function initTranscribe(app) {
   async function transcribe() {
     if (T.job) { stop(); return; }
     if (!app.media || P.kind !== 'audio') return;
+    const by = engine();
+    // MuScriptor's model comes from Hugging Face the first time, on its makers' terms: say so first
+    if (by === 'muscriptor' && !(await muscriptorAgreed())) return;
     if (T.imported) closeImport();
     const media = app.media, source = T.settings.source;
     // no bars: find them first (if that fails, the notes still come, and the pane says what's missing)
     if (!doc.barGrid(app.view.duration).length && !(await findBars()) && T.error) app.toast('No bars found', T.error.replace(/^Couldn’t find the bars: /, ''));
     if (app.media !== media) return;
-    T.job = { kind: 'notes', stage: 'prepare', done: 0, total: 0 };
+    T.job = { kind: 'notes', by, stage: 'prepare', done: 0, total: 0, t0: performance.now() };
     say('');
     try {
       const rate = Math.pow(2, (P.cents || 0) / 1200);
+      if (by === 'muscriptor') { await hearEveryInstrument(media, source, rate); return; }
       const audio = await audio22(source, rate);
       if (app.media !== media || !T.job) return;
       const m = await runWorker('notes', { audio }, [audio.buffer]);
       endJob();
       if (app.media !== media) return;
       T.raw = { frames: m.frames, note: m.note, onset: m.onset };
-      T.meta = { v: 1, source, rate, frames: m.frames, created: new Date().toISOString() };
+      T.meta = { v: 1, engine: 'basic', source, rate, frames: m.frames, created: new Date().toISOString() };
       T.fromProject = false;
       decode();
       if (T.key) store.save(T.key, T.meta, m.note, m.onset).catch(() => {});
@@ -369,6 +448,62 @@ export function initTranscribe(app) {
       endJob();
       if (!stopped) say('Couldn’t transcribe: ' + e.message);
     }
+  }
+
+  /** MuScriptor, in the desktop app: 16 kHz audio to every instrument's notes (desktop/transcriber.js). */
+  async function hearEveryInstrument(media, source, rate) {
+    const j = T.job;
+    const audio = await audio22(source, rate, 16000);
+    if (app.media !== media || T.job !== j) return;
+    const off = MS.onProgress((m) => {
+      if (T.job !== j) return;
+      if (m.stage === 'download') { j.stage = 'download'; j.loaded = m.loaded; j.bytes = m.total; }
+      else if (m.stage === 'load') j.stage = 'load';
+      else if (m.stage === 'run') { if (j.stage !== 'run') j.tRun = performance.now(); j.stage = 'run'; j.done = m.done; j.total = m.total; }
+      say();
+    });
+    j.cancel = () => MS.stop();
+    const groups = T.settings.groups && T.settings.groups.length ? T.settings.groups.slice() : null;
+    let r;
+    try { r = await MS.run(audio, { groups, size: S.muscriptorSize === 'small' ? 'small' : 'medium' }); } finally { off(); }
+    if (T.job !== j) return;
+    endJob();
+    if (app.media !== media) return;
+    setHeard(r, { source, rate, groups, size: S.muscriptorSize === 'small' ? 'small' : 'medium' });
+    if (T.key) store.saveJSON(T.msKey, { meta: T.meta, notes: r.notes, drums: r.drums }).catch(() => {});
+  }
+  /** MuScriptor's result (notes in the recording's time; pitch as heard) as the transcription. */
+  function setHeard(r, meta) {
+    const rate = meta.rate || 1;
+    T.raw = null;
+    T.meta = { v: 2, engine: 'muscriptor', created: new Date().toISOString(), seconds: r.seconds, ...meta };
+    T.notes = r.notes.map((n) => {
+      const g = groupOfProgram(n.program);
+      return { t0: n.t0 * rate, t1: n.t1 * rate, p: n.pitch, a: 0.8, g: g ? g.id : null };
+    }).filter((n) => n.g != null && n.g !== DRUMS_GROUP && n.t1 > n.t0).sort((a, b) => a.t0 - b.t0 || a.p - b.p);
+    T.drums = (r.drums || []).map((d) => ({ t: d.t * rate, p: d.pitch }));
+    T.fromProject = false;
+    T.error = '';
+    rebuild();
+  }
+  /** Before MuScriptor's first download: what it is, how big, and its makers' terms. */
+  async function muscriptorAgreed() {
+    let st = null;
+    try { st = await MS.state(S.muscriptorSize === 'small' ? 'small' : 'medium'); } catch (e) { st = null; }
+    if (st && st.have) return true;
+    const mb = st ? Math.round(st.bytes / 1e6) : 340;
+    const r = $('#scGo').getBoundingClientRect();
+    return new Promise((resolve) => {
+      let answer = false;
+      app.pop.show(r.left, r.bottom, `<h4>Transcribe with MuScriptor</h4>
+        <p class="fx-note">MuScriptor (Mirelo, Kyutai and IRCAM, 2026) writes out every instrument it hears, each as a part of the score. Its model (${mb} MB) downloads once from Hugging Face and then runs on this computer.</p>
+        <p class="fx-note">Its makers share it for non-commercial use (CC BY-NC 4.0), and ask that you have the rights to the music you transcribe with it.</p>
+        <div class="row"><button type="button" data-basic>Use Basic Pitch</button><button type="button" class="primary" data-ok>Download and transcribe</button></div>`, (el) => {
+        el.querySelector('[data-ok]').onclick = () => { answer = true; app.pop.close(); };
+        el.querySelector('[data-basic]').onclick = () => { T.settings.engine = 'basic'; saveSettings(); showSettings(); answer = false; app.pop.close(); setTimeout(() => transcribe(), 0); };
+      });
+      app.pop.onClose = () => resolve(answer);
+    });
   }
   $('#scGo').addEventListener('click', () => transcribe());
   $('#scBars').addEventListener('click', () => findBars());
@@ -402,9 +537,13 @@ export function initTranscribe(app) {
       const bars = doc.barGrid(app.view.duration);
       const shift = P.semis || 0; // the score shows what plays
       const notes = shift ? T.notes.map((x) => ({ ...x, p: x.p + shift })) : T.notes;
-      const s = T.settings;
+      const s = T.settings, title = app.media.name.replace(/\.[^.]+$/, '');
       try {
-        T.score = bars.length ? SC.buildScore(notes, bars, { instrument: s.instrument, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, single: s.single, title: app.media.name.replace(/\.[^.]+$/, '') }) : null;
+        if (heardBy() === 'muscriptor') {
+          // every instrument it heard (or those chosen), each a part of its own
+          const parts = PARTS.partsOf(notes, { only: s.groups });
+          T.score = bars.length && parts.length ? SC.buildScore(null, bars, { parts, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, title }) : null;
+        } else T.score = bars.length ? SC.buildScore(notes, bars, { instrument: s.instrument, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, single: s.single, title }) : null;
         if (T.score) T.xml = SC.toMusicXML(T.score, { date: new Date().toISOString().slice(0, 10) });
       } catch (e) { console.error(e); T.error = 'Couldn’t write the score: ' + e.message; }
     }
@@ -595,7 +734,7 @@ export function initTranscribe(app) {
   /** A recording was opened (or closed): its settings, and its notes if they were kept. */
   T.restore = async (saved, fromProject) => {
     if (T.job) stop();
-    T.raw = null; T.meta = null; T.notes = null; T.score = null; T.xml = ''; T.error = ''; T.fromProject = false; T.key = null; T.imported = null;
+    T.raw = null; T.meta = null; T.notes = null; T.drums = null; T.score = null; T.xml = ''; T.error = ''; T.fromProject = false; T.key = null; T.msKey = null; T.imported = null;
     view.clear();
     T.settings = Object.assign({}, SCORE_DEFAULTS, S.score || {}, saved || {});
     showSettings(); say();
@@ -607,12 +746,18 @@ export function initTranscribe(app) {
     let kept = null;
     try { kept = JSON.parse(localStorage.getItem('chordFeature.import.' + T.key) || 'null'); } catch (e) { kept = null; }
     restoreImport((fromProject && fromProject.imported) || kept);
-    const got = store.has(T.key) ? await store.load(T.key) : null;
+    T.msKey = await store.keyFor(fingerprint(media), 'muscriptor');
     if (app.media !== media) return;
-    if (got) { T.raw = { frames: got.meta.frames, note: got.note, onset: got.onset }; T.meta = got.meta; decode(); return; }
+    // what was kept: MuScriptor's notes and Basic Pitch's maps; the model chosen now goes first
+    const ms = store.has(T.msKey) ? await store.loadJSON(T.msKey) : null;
+    if (app.media !== media) return;
+    const bp = !ms || engine() === 'basic' ? (store.has(T.key) ? await store.load(T.key) : null) : null;
+    if (app.media !== media) return;
+    if (ms && !(bp && engine() === 'basic')) { setHeard(ms, ms.meta || {}); T.meta = Object.assign({}, ms.meta, { engine: 'muscriptor' }); return; }
+    if (bp) { T.raw = { frames: bp.meta.frames, note: bp.note, onset: bp.onset }; T.meta = Object.assign({ engine: 'basic' }, bp.meta); decode(); return; }
     if (fromProject && Array.isArray(fromProject.notes) && fromProject.notes.length) {
-      T.notes = fromProject.notes.filter((x) => Array.isArray(x) && x.length >= 3).map(([t0, t1, p, a]) => ({ t0: +t0, t1: +t1, p: p | 0, a: a == null ? 0.7 : +a }));
-      T.meta = { source: fromProject.source || 'mix', rate: 1 };
+      T.notes = fromProject.notes.filter((x) => Array.isArray(x) && x.length >= 3).map(([t0, t1, p, a, g]) => ({ t0: +t0, t1: +t1, p: p | 0, a: a == null ? 0.7 : +a, g: g == null ? undefined : g | 0 }));
+      T.meta = { engine: fromProject.engine === 'muscriptor' ? 'muscriptor' : 'basic', source: fromProject.source || 'mix', rate: 1 };
       T.fromProject = true;
     }
     rebuild();
@@ -620,7 +765,8 @@ export function initTranscribe(app) {
   /** For project files: the notes themselves (the maps stay in this browser's storage), and an imported score. */
   T.forProject = () => {
     if (!T.notes && !T.imported) return null;
-    const out = { source: (T.meta && T.meta.source) || 'mix', notes: (T.notes || []).map((x) => [+x.t0.toFixed(3), +x.t1.toFixed(3), x.p, +x.a.toFixed(2)]) };
+    const ms = heardBy() === 'muscriptor';
+    const out = { source: (T.meta && T.meta.source) || 'mix', engine: ms ? 'muscriptor' : 'basic', notes: (T.notes || []).map((x) => (ms ? [+x.t0.toFixed(3), +x.t1.toFixed(3), x.p, +x.a.toFixed(2), x.g] : [+x.t0.toFixed(3), +x.t1.toFixed(3), x.p, +x.a.toFixed(2)])) };
     if (T.imported) out.imported = { name: T.imported.name, text: T.imported.text, semis: T.imported.semis };
     return out;
   };

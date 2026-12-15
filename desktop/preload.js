@@ -18,4 +18,11 @@ contextBridge.exposeInMainWorld('chordRemoteDesktop', {
   gpuInfo: () => ipcRenderer.invoke('gpu:info'),
   gpuOk: () => ipcRenderer.invoke('gpu:ok'),
   setGpuMode: (mode) => ipcRenderer.invoke('gpu:mode', String(mode)),
+  // MuScriptor: its model's state, a transcription of 16 kHz mono audio, and its progress
+  muscriptor: {
+    state: (size) => ipcRenderer.invoke('muscriptor:state', size),
+    run: (audio, opts) => ipcRenderer.invoke('muscriptor:run', audio, opts || {}),
+    stop: () => ipcRenderer.invoke('muscriptor:stop'),
+    onProgress: (fn) => { const f = (e, m) => fn(m); ipcRenderer.on('muscriptor:progress', f); return () => ipcRenderer.removeListener('muscriptor:progress', f); },
+  },
 });

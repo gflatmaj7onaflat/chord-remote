@@ -1,8 +1,9 @@
 // Keeps transcriptions, so a recording is only transcribed once: per recording one file in the
 // origin-private file system holding what the note network heard (its two activation maps, one byte per
 // value) and the settings used, found by a hash of the recording's name and size. Changing the note
-// settings later decodes these again in an instant instead of running the network. The least recently
-// used go once there are more than KEEP.
+// settings later decodes these again in an instant instead of running the network. MuScriptor's notes are
+// kept the same way, as JSON, under a key of their own. The least recently used go once there are more
+// than KEEP.
 
 const DIR = 'transcriptions';
 const INDEX = 'chordFeature.noteIndex';
@@ -18,8 +19,8 @@ async function dir() {
   return root.getDirectoryHandle(DIR, { create: true });
 }
 
-export async function keyFor(fp) {
-  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('notes|' + fp));
+export async function keyFor(fp, kind = 'notes') {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(kind + '|' + fp));
   return Array.from(new Uint8Array(h).slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -58,7 +59,37 @@ export async function save(key, meta, note, onset) {
     const ix = index();
     ix[key] = { used: Date.now(), bytes: out.length };
     const old = Object.keys(ix).sort((a, b) => ix[b].used - ix[a].used).slice(KEEP);
-    for (const k of old) { delete ix[k]; d.removeEntry(k + '.cftn').catch(() => {}); }
+    for (const k of old) { const j = ix[k].json; delete ix[k]; d.removeEntry(k + (j ? '.json' : '.cftn')).catch(() => {}); }
+    saveIndex(ix);
+    return true;
+  } catch (e) { return false; }
+}
+
+/** MuScriptor's notes for a key: { meta, notes, drums } or null. */
+export async function loadJSON(key) {
+  const ix = index();
+  if (!ix[key] || !available()) return null;
+  try {
+    const text = await (await (await (await dir()).getFileHandle(key + '.json')).getFile()).text();
+    const got = JSON.parse(text);
+    if (!got || !Array.isArray(got.notes)) throw new Error('not a transcription');
+    ix[key].used = Date.now(); saveIndex(ix);
+    return got;
+  } catch (e) {
+    delete ix[key]; saveIndex(ix);
+    return null;
+  }
+}
+export async function saveJSON(key, value) {
+  if (!available()) return false;
+  const text = JSON.stringify(value);
+  try {
+    const d = await dir(), w = await (await d.getFileHandle(key + '.json', { create: true })).createWritable();
+    await w.write(text); await w.close();
+    const ix = index();
+    ix[key] = { used: Date.now(), bytes: text.length, json: true };
+    const old = Object.keys(ix).sort((a, b) => ix[b].used - ix[a].used).slice(KEEP);
+    for (const k of old) { const j = ix[k].json; delete ix[k]; d.removeEntry(k + (j ? '.json' : '.cftn')).catch(() => {}); }
     saveIndex(ix);
     return true;
   } catch (e) { return false; }

@@ -910,6 +910,13 @@ function bindSettings() {
   renderStemUsage();
   renderNoteUsage();
 }
+// MuScriptor's size (desktop app)
+{
+  const sel = $('#msSize');
+  $('#msSizeField').hidden = !(app.desktop && app.desktop.muscriptor);
+  sel.value = S.muscriptorSize === 'small' ? 'small' : 'medium';
+  sel.addEventListener('change', () => { S.muscriptorSize = sel.value; app.save(); });
+}
 function renderNoteUsage() {
   const u = app.transcription ? app.transcription.usage() : { count: 0, bytes: 0 };
   $('#noteUsage').textContent = u.count ? `Transcriptions are kept for ${u.count} recording${u.count === 1 ? '' : 's'} (${Math.max(1, Math.round(u.bytes / 1e6))} MB).` : 'No transcriptions kept yet.';
