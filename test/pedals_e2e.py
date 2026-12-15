@@ -44,7 +44,7 @@ async def main():
             check(await page.query_selector('#recordBtn') is None, 'Record is gone')
             rows = await page.evaluate("() => new Set([...document.querySelectorAll('.toolbar > *')].map((e) => Math.round(e.getBoundingClientRect().top))).size")
             check(rows == 1, 'the toolbar fits on one line at 1440 px', rows)
-            gaps = await page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return [r('#srcForm').left - r('.tabs').right, r('#saveProject').left - r('#srcForm').right, r('#gled').left - r('#exportBtn').right]; }")
+            gaps = await page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return [r('label[for=file]').left - r('.tabs').right, r('#srcForm').left - r('#exportBtn').right, r('#gled').left - r('#srcForm').right]; }")
             check(all(g >= 30 for g in gaps), 'the top bar’s groups have room between them', [round(g) for g in gaps])
 
             print('the light in the header')
@@ -125,17 +125,17 @@ async def main():
             await page.set_input_files('#file', os.path.join(ROOT, 'e2e/song.wav')) # the reload above closed it
             await opened(page, 'song.wav')
             await page.evaluate('() => window.__chordRemote.player.pause()')
-            before = await page.get_attribute('#tLoop', 'aria-pressed')
-            await page.click('#tLoop')
-            clicked = await page.get_attribute('#tLoop', 'aria-pressed')
+            before = await page.get_attribute('#tRoll', 'aria-pressed')
+            await page.click('#tRoll')
+            clicked = await page.get_attribute('#tRoll', 'aria-pressed')
             await page.keyboard.press('Space')
             await page.wait_for_timeout(300)
             playing = await page.evaluate('() => window.__chordRemote.player.playing()')
-            check(clicked != before and await page.get_attribute('#tLoop', 'aria-pressed') == clicked and playing, 'after clicking Loop, Space plays instead of pressing Loop again', (before, clicked, playing))
+            check(clicked != before and await page.get_attribute('#tRoll', 'aria-pressed') == clicked and playing, 'after clicking Notes, Space plays instead of pressing Notes again', (before, clicked, playing))
             await page.keyboard.press('Space')
             await page.wait_for_timeout(250)
-            check(not await page.evaluate('() => window.__chordRemote.player.playing()') and await page.get_attribute('#tLoop', 'aria-pressed') == clicked, 'and Space again pauses')
-            await page.click('#tLoop') # as it was
+            check(not await page.evaluate('() => window.__chordRemote.player.playing()') and await page.get_attribute('#tRoll', 'aria-pressed') == clicked, 'and Space again pauses')
+            await page.click('#tRoll') # as it was
             await page.evaluate("() => document.activeElement && document.activeElement.blur()")
             await page.focus('#tab-track')
             await page.keyboard.press('Tab')

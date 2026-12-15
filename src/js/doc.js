@@ -11,11 +11,12 @@ export class Doc extends Emitter {
     super();
     this.markers = []; this.loops = []; this.positions = []; this.texts = [];
     this.grid = []; // beat times found by Find bars: the beats inside measures come from these when they fit
+    this.found = null; // what Find bars heard ({ t, d, f }, js/bars.js), to lay the bars again from
     this.defaultBeats = 4;
     this.undoStack = []; this.redoStack = [];
   }
 
-  isEmpty() { return !this.markers.length && !this.loops.length && !this.positions.length && !this.texts.length && !this.grid.length; }
+  isEmpty() { return !this.markers.length && !this.loops.length && !this.positions.length && !this.texts.length && !this.grid.length && !this.found; }
 
   data() {
     return {
@@ -24,6 +25,7 @@ export class Doc extends Emitter {
       positions: this.positions.map((p) => ({ name: p.name, t: +p.t.toFixed(4) })),
       texts: this.texts.map((x) => ({ t: +x.t.toFixed(4), text: x.text })),
       ...(this.grid.length ? { grid: this.grid.map((t) => +t.toFixed(3)) } : {}),
+      ...(this.found ? { found: this.found } : {}),
     };
   }
 
@@ -39,6 +41,9 @@ export class Doc extends Emitter {
     this.texts = (Array.isArray(d.texts) ? d.texts : []).filter((x) => x && num(x.t) != null && typeof x.text === 'string')
       .map((x) => ({ id: uid(), t: x.t, text: x.text.slice(0, 2000) }));
     this.grid = (Array.isArray(d.grid) ? d.grid : []).filter((t) => num(t) != null && t >= 0).sort((a, b) => a - b);
+    const f = d.found;
+    this.found = f && Array.isArray(f.t) && Array.isArray(f.d) && Array.isArray(f.f) && f.t.length > 1 && f.d.length === f.t.length && f.t.every((x) => num(x) != null) && f.d.every((x) => num(x) != null)
+      ? { t: f.t.slice(), d: f.d.slice(), f: f.f.filter((i) => Number.isInteger(i) && i >= 0 && i < f.t.length) } : null;
     this._sort();
     if (!keepHistory) { this.undoStack = []; this.redoStack = []; }
     this.emit('change', 'load');
@@ -119,15 +124,16 @@ export class Doc extends Emitter {
   }
   updateMarker(id, props) { const m = this.marker(id); if (m) this.edit(() => Object.assign(m, props), 'marker'); }
   removeMarker(id) { this.edit(() => { this.markers = this.markers.filter((m) => m.id !== id); }, 'remove'); }
-  clearMarkers() { this.edit(() => { this.markers = []; this.grid = []; }, 'clear'); }
+  clearMarkers() { this.edit(() => { this.markers = []; this.grid = []; this.found = null; }, 'clear'); }
 
   /**
    * Bars from found beats and downbeats (Find bars): a measure marker on every downbeat with its count of
    * beats, a pickup measure for beats before the first downbeat, and the beats kept so the beats inside
    * each measure fall where they were heard. Section markers stay; one close to a downbeat moves onto it
    * and starts that measure. Measure and beat markers that were there are replaced (one undo step).
+   * found: what was heard (js/bars.js), kept so the bars can be laid again (other time signatures, half time).
    */
-  setBars(beats, downbeats, duration) {
+  setBars(beats, downbeats, duration, found) {
     if (!downbeats.length || beats.length < 2) return 0;
     const counts = downbeats.map((t, i) => {
       const next = downbeats[i + 1];
@@ -155,6 +161,7 @@ export class Doc extends Emitter {
       for (const s of sections) if (!taken.has(s)) out.push(s);
       this.markers = out.map((m) => ({ ...m, t: Math.max(0, Math.min(duration || Infinity, m.t)) }));
       this.grid = beats.slice();
+      if (found !== undefined) this.found = found || null;
       return downbeats.length;
     }, 'bars');
   }

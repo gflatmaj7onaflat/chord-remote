@@ -15,4 +15,7 @@ contextBridge.exposeInMainWorld('chordRemoteDesktop', {
   saveFile: (bytes, opts) => ipcRenderer.invoke('file:save', bytes, opts || {}),
   savePdf: (opts) => ipcRenderer.invoke('pdf:save', opts || {}),
   deleteModels: () => ipcRenderer.invoke('models:delete'),
+  gpuInfo: () => ipcRenderer.invoke('gpu:info'),
+  gpuOk: () => ipcRenderer.invoke('gpu:ok'),
+  setGpuMode: (mode) => ipcRenderer.invoke('gpu:mode', String(mode)),
 });

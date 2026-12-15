@@ -81,9 +81,11 @@ input[type=range] { accent-color: var(--led); }
 .tabs { display: inline-flex; gap: 2px; padding: 3px; background: var(--coat-deep); border-radius: 8px; border: 1px solid var(--coat-edge); }
 .tabs button { border: 0; background: transparent; min-height: 30px; padding: 3px 14px; border-radius: 5px; color: var(--ink-dim); }
 .tabs button[aria-selected=true] { background: var(--ink); color: var(--coat-deep); }
-.src { display: flex; gap: 10px; align-items: center; flex: 0 1 470px; min-width: min-content; }
+.src { display: flex; gap: 0; align-items: center; flex: 0 1 330px; min-width: min-content; }
 .src > .btn, .src > button { flex: none; }
-.src input[type=text] { flex: 1 1 0; width: 0; min-width: 70px; }
+.src input[type=text] { flex: 1 1 0; width: 0; min-width: 70px; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+/* the link and its Load button are one control */
+.src > button[type=submit] { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
 @media (max-width: 1180px) { .top { column-gap: 20px; padding-inline: 18px; } #install { display: none; } }
 @media (max-width: 1040px) { .top { column-gap: 14px; padding-inline: 14px; } .tabs button { padding-inline: 10px; } }
 @media (max-width: 960px) { .gled #gledText { display: none; } .gled { padding-inline: 10px; } }
@@ -175,26 +177,32 @@ input[type=range] { accent-color: var(--led); }
 .spec-plot canvas { position: absolute; left: 10px; right: 10px; top: 4px; bottom: 6px; width: calc(100% - 20px); height: calc(100% - 10px); display: block; cursor: pointer; }
 
 /* status bar */
-/* score pane: a strip of engraved notation under the waveform */
+/* score pane: a strip of engraved notation under the waveform, one row of controls over it; its top edge drags */
 .score { display: flex; flex-direction: column; border-top: 1px solid var(--coat-edge); background: var(--wave-bg); color: var(--field-ink); }
-.score-bar { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; padding: 6px 12px; font-size: 13px; }
-.score-bar button { min-height: 30px; padding: 2px 11px; font-size: 14px; }
-.score-bar .ic { width: 32px; padding: 0; display: inline-grid; place-items: center; }
-.score-bar .ic svg { width: 12px; height: 12px; fill: currentColor; }
-.score-field { display: flex; align-items: center; gap: 6px; color: var(--field-dim); }
-.score-field select { min-height: 30px; padding: 1px 6px; font-size: 13px; max-width: 220px; }
-.score-status { color: var(--field-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.score-grip { flex: none; height: 7px; margin-top: -4px; cursor: row-resize; position: relative; z-index: 2; touch-action: none; }
+.score-grip::after { content: ''; position: absolute; left: 50%; top: 2px; width: 44px; height: 3px; margin-left: -22px; border-radius: 2px; background: color-mix(in srgb, var(--field-ink) 28%, transparent); }
+.score-grip:hover::after, .score-grip.drag::after, .score-grip:focus-visible::after { background: var(--led); }
+.score-grip:focus-visible { outline: none; }
+.score-bar { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; padding: 3px 12px 6px; font-size: 13px; min-width: 0; }
+.score-bar > * { flex: none; }
+.score-bar button { min-height: 30px; padding: 2px 10px; font-size: 14px; }
+.score-grp { display: inline-flex; gap: 3px; }
+.score-bar .score-tempo { min-width: 34px; padding-inline: 6px; font-variant-numeric: tabular-nums; }
+.score-field { display: flex; align-items: center; gap: 5px; color: var(--field-dim); }
+.score-field select { min-height: 30px; padding: 1px 4px; font-size: 13px; }
+/* narrow fields: the list shows the whole names */
+#scFrom { width: 7.6em; }
+#scInstr { width: 7.2em; }
+#scKey { width: 8.6em; }
+.score-bar .score-status { flex: 1 1 0; min-width: 0; color: var(--field-dim); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .score-right { margin-left: auto; display: flex; gap: 6px; }
-.score-view { position: relative; height: 110px; overflow-x: auto; overflow-y: auto; background: var(--paper); color: var(--paper-ink); border-top: 1px solid var(--coat-edge); }
-.score-sheet { position: relative; display: inline-block; min-width: 100%; height: 100%; cursor: pointer; }
-.score-sheet { white-space: nowrap; }
-.score-chunk { display: inline-block; vertical-align: top; }
+@media (max-width: 1180px) { .score-field { font-size: 0; gap: 0; } .score-field select { font-size: 13px; } } /* the labels step out; each field's tooltip and list still say what it is */
+.score-view { position: relative; height: 130px; overflow-x: scroll; overflow-y: auto; scrollbar-width: thin; background: var(--paper); color: var(--paper-ink); border-top: 1px solid var(--coat-edge); }
+.score-sheet { position: relative; display: inline-block; min-width: 100%; height: 100%; cursor: pointer; white-space: nowrap; text-align: center; transform-origin: 0 0; }
+.score-chunk { display: inline-block; vertical-align: top; text-align: left; }
 .score-chunk svg { display: block; }
-.score-head { position: absolute; top: 4px; left: 0; width: 2px; height: calc(var(--sheet-h, 100%) - 8px); background: var(--led); border-radius: 1px; pointer-events: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--led) 25%, transparent); }
+.score-head { position: absolute; top: var(--head-top, 4px); left: 0; width: 2px; height: var(--head-h, calc(100% - 8px)); background: var(--led); border-radius: 1px; pointer-events: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--led) 25%, transparent); }
 .score-empty { position: absolute; inset: 0; margin: 0; display: flex; align-items: center; justify-content: center; padding: 0 24px; text-align: center; font-size: 14px; color: color-mix(in srgb, var(--paper-ink) 70%, var(--paper)); pointer-events: none; }
-.pop > button[data-x] { min-height: 34px; }
-.pop label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
-.pop label output { color: var(--ink); font-variant-numeric: tabular-nums; }
 .score-print { position: fixed; left: -20000px; top: 0; width: 794px; pointer-events: none; } /* laid out out of sight, for printing */
 @media print {
   @page { margin: 0; }
@@ -653,3 +661,4 @@ h1 .disc svg, h2 .disc svg { width: 12px; height: 12px; }
 .tp-ref { font-size: 12px; color: var(--ink-dim); white-space: nowrap; }
 #tpStrings { flex: 1; min-width: 0; min-height: 26px; font-size: 13px; padding: 1px 6px; }
 @media (prefers-reduced-motion: reduce) { .pedal, .pd-led.green.flash, .pd-led.dbl { animation: none; } }
+#gpuDetail { font-size: 12px; margin-top: -4px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }

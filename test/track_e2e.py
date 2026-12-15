@@ -293,8 +293,6 @@ async def main():
             # a loop over all three bars, played and stopped in the Dm bar: the pane keeps what was just heard,
             # not the notes of every bar in the loop
             await page.evaluate('() => window.__chordRemote.app.setSelection({ a: 0.05, b: 5.9 })')
-            looped = await page.get_attribute('#tLoop', 'aria-pressed') == 'true'
-            if not looped: await page.click('#tLoop')
             await page.evaluate('() => { const P = window.__chordRemote.player; P.seek(2.3); P.play(); }')
             await page.wait_for_timeout(900)
             await page.evaluate('() => window.__chordRemote.player.pause()')
@@ -302,7 +300,6 @@ async def main():
             held = await page.evaluate("() => ['#specChord', '#specNotes', '#specSrc'].map((s) => document.querySelector(s).textContent)")
             names = set(n.rstrip('0123456789') for n in held[1].split())
             check(held[0] == 'Dm' and names <= {'D', 'F', 'A'} and 'before the stop' in held[2], 'stopped inside a loop, it still shows the bar just heard', held)
-            if not looped: await page.click('#tLoop')
             await page.evaluate('() => window.__chordRemote.app.setSelection(null)')
             await page.click('#openFx'); await page.click('.fx-tabs [data-page=tuning]')
             await page.select_option('#transpose', 'Bb')

@@ -35,7 +35,7 @@ async def main():
             await page.goto('http://127.0.0.1:8776/app/index.html')
             await page.wait_for_timeout(700)
             check(await page.query_selector('header .brand') is None and await page.title() == 'Chord Feature', 'no title in the bar (the window keeps it)')
-            gaps = await page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return [r('#srcForm').left - r('.tabs').right, r('#saveProject').left - r('#srcForm').right, r('#gled').left - r('#exportBtn').right]; }")
+            gaps = await page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return [r('label[for=file]').left - r('.tabs').right, r('#srcForm').left - r('#exportBtn').right, r('#gled').left - r('#srcForm').right]; }")
             check(all(g >= 30 for g in gaps), 'at 1440 px the groups have room between them', [round(g) for g in gaps])
             await page.fill('#url', 'https://youtu.be/aBcDeFgHiJk?si=QwErTyUiOpAsDfGh')
             await page.evaluate("() => { document.getElementById('gledText').textContent = 'Gestures muted'; }")  # its longest label

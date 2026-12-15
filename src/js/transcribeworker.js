@@ -96,7 +96,17 @@ async function findBeats(job) {
   const result = await inferBeatThis(runner, frames, features, (stage, done, total) => post({ type: 'progress', done, total }), null, ort.Tensor, fixed);
   await sess.release();
   const duration = audio.length / 22050;
-  post({ type: 'beats', beats: result.beats.filter((t) => t < duration), downbeats: result.downbeats.filter((t) => t < duration) });
+  const beats = result.beats.filter((t) => t < duration), downbeats = result.downbeats.filter((t) => t < duration);
+  // how much each beat sounded like a bar's first: the downbeat score around it (50 frames a second),
+  // so the bars can be laid again with one time signature, or at half or double time
+  const sc = result.scores, nf = sc.length / 2;
+  const strength = beats.map((t) => {
+    const c = Math.round(t * 50);
+    let m = -Infinity;
+    for (let i = Math.max(0, c - 2); i <= Math.min(nf - 1, c + 2); i++) m = Math.max(m, sc[2 * i + 1]);
+    return Number.isFinite(m) ? m : -9;
+  });
+  post({ type: 'beats', beats, downbeats, strength });
 }
 
 function fixedFrames(sess) {

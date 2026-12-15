@@ -1,11 +1,13 @@
-# Score test in Chrome: Find bars, Transcribe, the score strip following playback, clicking to play from a
-# bar, changing the instrument, exports, and a transcription coming back when the recording is opened again.
+# Score test in Chrome: Find bars (one time signature, half and double time), Transcribe, the score strip
+# following playback in its middle, clicking to play from a bar, dragging the strip taller, changing the
+# instrument, exports, importing an edited score back, and a transcription coming back when the recording
+# is opened again.
 # Needs: pip install playwright; the test song (node test/make-score-song.js e2e/score-song.wav); and the
 # bar finder's weights in e2e/beat-this.onnx (curl -L -o e2e/beat-this.onnx
 #   https://github.com/jgorset/beat-this/releases/download/v1.0.0/beat-this.onnx), served to the page from
 # here in place of the Hugging Face copy the web app downloads.
 # Set CHROME if Chrome isn't /usr/bin/google-chrome. Screenshots go to e2e/score-*.png.
-import asyncio, json, os, subprocess, sys, time
+import asyncio, json, os, re, subprocess, sys, time, zipfile
 from playwright.async_api import async_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -75,6 +77,32 @@ async def main():
             check(grid >= 60, 'keeps the beats it heard', grid)
             cached = await page.evaluate("async () => !!(await (await caches.open('chord-remote-models-v1')).match(window.__chordRemote.app.transcription.beatModel.url))")
             check(cached, 'keeps the downloaded bar finder in the cache')
+            found = await page.evaluate('() => { const f = window.__chordRemote.doc.found; return f && [f.t.length, f.d.length, f.f.length]; }')
+            check(found and found[0] == found[1] and found[2] >= 40, 'keeps what it heard (beats, downbeat strengths)', found)
+
+            print('time signature, half and double time')
+            bars_of = '() => { const c = window.__chordRemote, ms = c.doc.measures(c.view.duration); return ms.map((m) => m.beats); }'
+            beats = await page.evaluate(bars_of)
+            check(await T(page, "T.settings.barBeats === 'same'") and all(b == 4 for b in beats[1:]), 'one time signature by default: every bar after the pickup has 4 beats', beats[:6])
+            async def tempo():
+                return await page.evaluate('() => { const c = window.__chordRemote, g = c.doc.grid; return Math.round(60 / ((g[g.length - 1] - g[0]) / (g.length - 1))); }')
+            bpm0, n0 = await tempo(), len(beats)
+            await page.click('#scDouble'); await page.wait_for_timeout(400)
+            b2 = await page.evaluate(bars_of)
+            check(abs(len(b2) - 2 * (n0 - 1) - 1) <= 1 and all(b == 4 for b in b2[1:]) and abs(await tempo() - 2 * bpm0) <= 2, 'double time: twice the bars, still 4/4, twice the tempo', f'{n0} → {len(b2)} bars, {bpm0} → {await tempo()} BPM')
+            await page.keyboard.press('Control+z'); await page.wait_for_timeout(300)
+            check(len(await page.evaluate(bars_of)) == n0 and await tempo() == bpm0, 'undo puts the bars back')
+            await page.click('#scHalf'); await page.wait_for_timeout(400)
+            b3 = await page.evaluate(bars_of)
+            check(abs(len(b3) - n0 / 2) <= 2 and all(b == 4 for b in b3[1:-1]) and abs(await tempo() - bpm0 / 2) <= 2, 'half time: half the bars, still 4/4, half the tempo', f'{n0} → {len(b3)} bars, {await tempo()} BPM')
+            await page.keyboard.press('Control+z'); await page.wait_for_timeout(300)
+            await page.click('#scMore'); await page.wait_for_timeout(150)
+            await page.select_option('#pop [data-k=barBeats]', '3'); await page.wait_for_timeout(300)
+            b4 = await page.evaluate(bars_of)
+            check(all(b == 3 for b in b4[1:]), 'a chosen count: 3 beats in every bar', b4[:6])
+            await page.select_option('#pop [data-k=barBeats]', 'same'); await page.wait_for_timeout(300)
+            await page.keyboard.press('Escape')
+            check(await page.evaluate(bars_of) == beats, 'back to one time signature: the same bars as found')
 
             print('Transcribe')
             t0 = time.time()
@@ -126,6 +154,8 @@ async def main():
             x2 = await page.evaluate("() => new DOMMatrix(getComputedStyle(document.querySelector('#scHead')).transform).m41")
             shown = await page.evaluate("() => !document.querySelector('#scHead').hidden")
             check(shown and x2 > x1 + 20, 'the playhead moves through the bars', f'{round(x1)} → {round(x2)} px')
+            mid = await page.evaluate("() => { const v = document.querySelector('#scView'); return [Math.round(new DOMMatrix(getComputedStyle(document.querySelector('#scHead')).transform).m41 - v.scrollLeft), v.clientWidth]; }")
+            check(abs(mid[0] - mid[1] / 2) <= 3, 'while playing, the playhead stays in the middle of the strip', mid)
             # click the score where the bar after next begins: playback jumps there
             target = await page.evaluate('''() => { const c = window.__chordRemote, ms = c.doc.measures(c.view.duration), t = c.player.time();
                 const m = ms.find((x) => x.t0 > t + 2.5); return m ? m.t0 : null; }''')
@@ -136,6 +166,31 @@ async def main():
             await page.wait_for_timeout(200)
             after = await page.evaluate('() => window.__chordRemote.player.time()')
             check(abs(after - target) < 0.15, 'a click on a bar of the score plays from there', f'bar at {target:.2f} s, now {after:.2f} s')
+
+            print('the strip and its controls')
+            fit = '''() => { const T = window.__chordRemote.app.transcription, v = document.querySelector('#scView'), ch = [...document.querySelectorAll('#scSheet .score-chunk')];
+                const top = Math.min(...ch.map((c) => c.getBoundingClientRect().top)), r = v.getBoundingClientRect();
+                return { h: v.clientHeight, content: Math.round(T.view.height()), above: Math.round(top - r.top), zoom: T.view.zoom }; }'''
+            a = await page.evaluate(fit)
+            check(a['content'] <= a['h'] + 1, 'the score fits the strip\'s height', a)
+            g = await page.evaluate("() => { const b = document.querySelector('#scGrip').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }")
+            await page.mouse.move(g[0], g[1]); await page.mouse.down(); await page.mouse.move(g[0], g[1] - 60, steps=5); await page.mouse.move(g[0], g[1] - 120, steps=5); await page.mouse.up()
+            await page.wait_for_timeout(1500)
+            dr = await page.evaluate(fit)
+            below = dr['h'] - dr['above'] - dr['content']
+            grew = (dr['h'] - 6) / (a['h'] - 6)
+            check(dr['h'] > a['h'] + 40 and abs(dr['zoom'] / a['zoom'] - grew) < 0.08 * grew and dr['content'] <= dr['h'] + 1, 'dragging the strip taller draws the score larger with it, still fitting', f'{a["h"]} → {dr["h"]} px, zoom {a["zoom"]:.2f} → {dr["zoom"]:.2f}')
+            check(abs(dr['above'] - below) <= 3 or dr['content'] >= dr['h'] - 4, 'the score sits in the middle of the strip', f'{dr["above"]} px above, {below} below')
+            check(await page.evaluate('() => window.__chordRemote.app.S.scoreH > 0'), 'the strip keeps the height it was dragged to')
+            await page.dblclick('#scGrip'); await page.wait_for_timeout(1200)
+            check(await page.evaluate('() => !window.__chordRemote.app.S.scoreH') and (await page.evaluate(fit))['h'] < dr['h'], 'a double-click gives the strip its own height back')
+            await page.set_viewport_size({'width': 1243, 'height': 760}); await page.wait_for_timeout(500)
+            row = await page.evaluate('''() => ['#scGo', '#scBars', '#scHalf', '#scDouble', '#scFrom', '#scInstr', '#scKey', '#scMore', '#scImport', '#scExport'].map((s) => { const b = document.querySelector(s).getBoundingClientRect(); return Math.round(b.top + b.height / 2); })''')
+            check(max(row) - min(row) <= 2, 'the score bar is one row at 1243 px', row)
+            hdr = await page.evaluate('''() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); return { open: r('label[for=file]').right, url: r('#url').left, urlR: r('#url').right, load: r('#srcForm button').left, save: r('#saveProject').left }; }''')
+            check(hdr['open'] < hdr['save'] < hdr['url'] and abs(hdr['load'] - hdr['urlR']) <= 1, 'the header: Open… with Save and Export, the link and its Load button together', hdr)
+            check(await page.evaluate("() => !document.querySelector('#tLoop') && document.querySelector('#tVideo').disabled"), 'no Loop button; Video is there, off for a recording without a picture')
+            await page.set_viewport_size({'width': 1440, 'height': 900}); await page.wait_for_timeout(400)
 
             print('settings')
             n_auto = len(notes)
@@ -167,6 +222,49 @@ async def main():
                 else:
                     check(data[:4] == b'MThd' and b'MTrk' in data and len(data) > 500, f'MIDI export ({what})', len(data))
 
+            print('importing an edited score')
+            # what a notation program does to the file on its way back: other divisions, page layout, system
+            # breaks, credits; and one note changed
+            xml = open(E2E('score-export-xml.musicxml')).read()
+            ed = xml.replace('<divisions>12</divisions>', '<divisions>480</divisions>')
+            ed = re.sub(r'<duration>(\d+)</duration>', lambda m: f'<duration>{int(m.group(1)) * 40}</duration>', ed)
+            ed = ed.replace('<part-list>', '<defaults><page-layout><page-height>1584</page-height><page-width>1224</page-width></page-layout></defaults><credit page="1"><credit-words>Edited</credit-words></credit><part-list>', 1)
+            ed = re.sub(r'(<measure number="(\d+)"[^>]*>)', lambda m: m.group(1) + ('<print new-system="yes"/>' if int(m.group(2)) % 4 == 1 else ''), ed)
+            ed = ed.replace('<step>C</step><octave>5</octave>', '<step>D</step><octave>5</octave>', 1)
+            open(E2E('score-edited.musicxml'), 'w').write(ed)
+            with zipfile.ZipFile(E2E('score-edited.mxl'), 'w', zipfile.ZIP_DEFLATED) as z:
+                z.writestr('mimetype', 'application/vnd.recordare.musicxml', compress_type=zipfile.ZIP_STORED)
+                z.writestr('META-INF/container.xml', '<?xml version="1.0" encoding="UTF-8"?><container><rootfiles><rootfile full-path="score.xml" media-type="application/vnd.recordare.musicxml+xml"/></rootfiles></container>')
+                z.writestr('score.xml', ed)
+            match = '''() => { const T = window.__chordRemote.app.transcription, sc = T.score, I = T.imported, bars = sc.grid.bars;
+                const tAt = (pos) => { let lo = 0; for (let i = 0; i < bars.length; i++) if (bars[i].b0 <= pos) lo = i; const b = bars[lo], k = Math.min(b.beats - 1, Math.floor(pos - b.b0)), f = pos - b.b0 - k; return b.bt[k] + f * (b.bt[k + 1] - b.bt[k]); };
+                let hit = 0; const used = new Set();
+                for (const n of sc.played) { const t = tAt(n.on / 12); const i = I.notes.findIndex((x, j) => !used.has(j) && x.p === n.p && Math.abs(x.t0 - t) < 0.01); if (i >= 0) { used.add(i); hit++; } }
+                return { want: sc.played.length, got: I.notes.length, hit, measures: I.score.count, bars: sc.bars.length }; }'''
+            for f in ('score-edited.musicxml', 'score-edited.mxl'):
+                await page.set_input_files('#scImportFile', E2E(f))
+                ok = await wait_for(page, '!!(T.imported && T.imported.laid) && document.querySelectorAll("#scSheet svg").length > 0', 20)
+                await page.wait_for_timeout(800)
+                m = await page.evaluate(match)
+                check(ok is not None and m['measures'] == m['bars'] and m['got'] == m['want'] and m['hit'] >= m['want'] - 1, f'{f}: every measure on its bar, every note where the score had it (but the one edited)', m)
+            status = await page.inner_text('#scStatus')
+            check('score-edited.mxl' in status and await page.evaluate("() => document.querySelector('#scInstr').disabled"), 'the pane says what it shows; the transcription settings wait', status)
+            check(await T(page, 'T.rollNotes() === T.imported.notes'), 'the piano roll shows the imported notes')
+            await page.evaluate('() => window.__chordRemote.player.seek(20)')
+            await page.keyboard.press('Space'); await page.wait_for_timeout(1000); await page.keyboard.press('Space'); await page.wait_for_timeout(200)
+            loc = await page.evaluate('''() => { const T = window.__chordRemote.app.transcription, c = window.__chordRemote, x = T.view.xAt(c.player.time()), g = T.view.geometry();
+                const i = g.findIndex((b) => b && x >= b.x0 && x < b.x1), m = c.doc.locate(c.player.time(), c.view.duration); return [i, m && m.measure]; }''')
+            check(loc[0] >= 0 and loc[0] == loc[1], 'the imported score follows playback, bar for bar', loc)
+            await page.click('#scExport')
+            async with page.expect_download() as dl:
+                await page.click('#pop [data-x="midi"]')
+            d = await dl.value
+            await d.save_as(E2E('score-imported.mid'))
+            check(open(E2E('score-imported.mid'), 'rb').read()[:4] == b'MThd', 'the imported score exports as MIDI')
+            await page.click('#scExport'); await page.click('#pop [data-x="close"]')
+            ok = await wait_for(page, '!T.imported && !!T.score && !document.querySelector("#scInstr").disabled', 10)
+            check(ok is not None, 'closing it brings back the transcription')
+
             print('kept for next time')
             await page.reload()
             await page.evaluate('(m) => { window.__chordRemote.app.transcription.beatModel = m; }', MODEL)
@@ -184,6 +282,12 @@ async def main():
             print('a video, in a smaller window')
             # the waveform used to spill over the Score pane's buttons once a video took its share of a short window
             check(await open_file(page, E2E('song.mp4')), 'opens a video file')
+            check(await page.evaluate("() => !document.querySelector('#tVideo').disabled && !document.querySelector('#videobox').hidden"), 'a video shows, with the Video button on')
+            await page.click('#tVideo'); await page.wait_for_timeout(300)
+            hid = await page.evaluate("() => [document.querySelector('#videobox').hidden, document.querySelector('#tVideo').getAttribute('aria-pressed'), Math.round(document.querySelector('#wave').getBoundingClientRect().height)]")
+            await page.click('#tVideo'); await page.wait_for_timeout(300)
+            back = await page.evaluate("() => [document.querySelector('#videobox').hidden, Math.round(document.querySelector('#wave').getBoundingClientRect().height)]")
+            check(hid[0] and hid[1] == 'false' and not back[0] and hid[2] > back[1], 'Video hides the picture (the waveform takes its room) and shows it again', f'{hid} / {back}')
             for h, spec in ((640, False), (727, True)):
                 await page.set_viewport_size({'width': 1243, 'height': h})
                 if await page.evaluate("() => document.querySelector('#spec').hidden") == spec: await page.click('#tSpec')

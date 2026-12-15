@@ -520,46 +520,64 @@ function keyAlters(fifths) {
 
 // ------------------------------------------------------------------ MIDI
 /**
- * A standard MIDI file (format 0, 480 per quarter) of the notes. The tempo map follows the bars beat by
- * beat, and a lead-in covers the time before the first bar, so the file lines up with the recording
- * from 0:00 when dropped into a DAW. quantized: the score's rhythm; otherwise the notes as played.
+ * A standard MIDI file (format 0, 480 per quarter). measures: [{ pos0, len (where the measure's music lies
+ * on the grid, in beats), quarters (its written length), num, den (its time signature) }]; tracks:
+ * [{ program, drums, notes: [{ s, e, p, a }] in grid beats }], each on a channel of its own. The tempo map
+ * follows the grid beat by beat, and a lead-in covers the time before the first measure, so the file lines
+ * up with the recording from 0:00 when dropped into a DAW.
  */
-export function toMidi(sc, notesIn, { quantized = true } = {}) {
-  const PPQ = 480, perBeat = sc.compound ? PPQ * 1.5 : PPQ;
-  const grid = sc.grid, first = grid.bars[sc.start];
+export function midiFile({ grid, measures, title, key, tracks }) {
+  const PPQ = 480;
   const ev = []; // [tick, order, bytes]
-  const startBeat = first.b0 + (sc.pickup || 0), startT = timeAt(grid, startBeat);
+  const startT = timeAt(grid, measures[0].pos0);
   // lead-in: as many quarter notes as keep each under 4 s, timed to end where the first written beat is
   const leadBeats = startT > 0.02 ? Math.max(1, Math.ceil(startT / 4)) : 0, lead = leadBeats * PPQ;
   const tempo = (tick, secPerQuarter) => {
     const us = Math.max(1, Math.min(0xffffff, Math.round(secPerQuarter * 1e6)));
     ev.push([tick, 0, [0xff, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255]]);
   };
-  const timeSig = (tick, n, compound) => ev.push([tick, 0, [0xff, 0x58, 4, compound ? n * 3 : n, compound ? 3 : 2, compound ? 36 : 24, 8]]);
-  if (leadBeats) { timeSig(0, leadBeats, false); tempo(0, startT / leadBeats); }
-  const tickOfBeat = (pos) => lead + Math.round((pos - startBeat) * perBeat);
+  const timeSig = (tick, num, den) => ev.push([tick, 0, [0xff, 0x58, 4, Math.max(1, Math.min(255, Math.round(num))), Math.max(0, Math.round(Math.log2(den))), den === 8 && num % 3 === 0 ? 36 : 24, 8]]);
+  if (leadBeats) { timeSig(0, leadBeats, 4); tempo(0, startT / leadBeats); }
+  const starts = [];
+  let tk = lead;
+  for (const m of measures) { starts.push(tk); tk += Math.round(m.quarters * PPQ); }
+  const tickAt = (pos) => {
+    let lo = 0, hi = measures.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (measures[mid].pos0 <= pos + 1e-9) lo = mid; else hi = mid - 1; }
+    const m = measures[lo];
+    return starts[lo] + Math.round(((pos - m.pos0) / (m.len || 1)) * m.quarters * PPQ);
+  };
   let prevSig = null;
-  for (let i = sc.start; i < sc.start + sc.bars.length; i++) {
-    const b = grid.bars[i], k0 = i === sc.start ? sc.pickup || 0 : 0, here = b.beats - k0;
-    if (here !== prevSig) { timeSig(tickOfBeat(b.b0 + k0), here, sc.compound); prevSig = here; }
-    for (let k = k0; k < b.beats; k++) tempo(tickOfBeat(b.b0 + k), (b.bt[k + 1] - b.bt[k]) / (perBeat / PPQ));
-  }
-  const ks = sc.key.fifths, km = sc.key.mode === 'minor' ? 1 : 0;
-  ev.push([0, 0, [0xff, 0x59, 2, ks & 255, km]]);
-  ev.push([0, 0, [0xc0, sc.instrument.program || 0]]);
-  const notes = quantized
-    ? sc.played.map((n) => ({ s: tickOfBeat(n.on / TPB), e: tickOfBeat(n.off / TPB), p: n.p, a: n.a }))
-    : notesIn.map((n) => ({ s: tickOfBeat(beatPos(grid, n.t0)), e: tickOfBeat(beatPos(grid, n.t1)), p: n.p, a: n.a == null ? 0.7 : n.a }));
-  for (const n of notes) {
-    if (n.s < 0 || n.e <= n.s || n.p < 0 || n.p > 127) continue;
-    const vel = Math.max(1, Math.min(127, Math.round(127 * n.a)));
-    ev.push([n.s, 2, [0x90, n.p, vel]]);
-    ev.push([n.e, 1, [0x80, n.p, 0]]);
+  measures.forEach((m, k) => {
+    const sig = `${m.num}/${m.den}`;
+    if (sig !== prevSig) { timeSig(starts[k], m.num, m.den); prevSig = sig; }
+    // a tempo for each beat of the grid in the measure (and for a part beat where it starts or ends mid-beat)
+    const qpb = m.quarters / (m.len || 1), end = m.pos0 + m.len;
+    for (let p = m.pos0; p < end - 1e-6;) {
+      const next = Math.min(end, Math.floor(p + 1e-6) + 1);
+      const dt = timeAt(grid, next) - timeAt(grid, p), dq = (next - p) * qpb;
+      if (dq > 0 && dt > 0) tempo(starts[k] + Math.round((p - m.pos0) * qpb * PPQ), dt / dq);
+      p = next;
+    }
+  });
+  if (key) ev.push([0, 0, [0xff, 0x59, 2, key.fifths & 255, key.mode === 'minor' ? 1 : 0]]);
+  let ch = 0;
+  for (const tr of tracks) {
+    const c = tr.drums ? 9 : ch === 9 ? ++ch : ch;
+    if (!tr.drums) ch = Math.min(15, ch + 1);
+    if (!tr.drums) ev.push([0, 0, [0xc0 | c, tr.program || 0]]);
+    for (const n of tr.notes) {
+      const s = tickAt(n.s), e = tickAt(n.e);
+      if (s < 0 || e <= s || n.p < 0 || n.p > 127) continue;
+      const vel = Math.max(1, Math.min(127, Math.round(127 * (n.a == null ? 0.7 : n.a))));
+      ev.push([s, 2, [0x90 | c, n.p, vel]]);
+      ev.push([e, 1, [0x80 | c, n.p, 0]]);
+    }
   }
   ev.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const body = [];
   const vlq = (v) => { const out = [v & 127]; while ((v >>= 7)) out.unshift((v & 127) | 128); return out; };
-  const name = Array.from(new TextEncoder().encode(sc.title || 'Transcription')).slice(0, 120);
+  const name = Array.from(new TextEncoder().encode(title || 'Transcription')).slice(0, 120);
   body.push(0, 0xff, 0x03, ...vlq(name.length), ...name);
   let last = 0;
   for (const [tick, , bytes] of ev) { body.push(...vlq(tick - last), ...bytes); last = tick; }
@@ -567,4 +585,17 @@ export function toMidi(sc, notesIn, { quantized = true } = {}) {
   const head = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, PPQ >> 8, PPQ & 255];
   const len = body.length;
   return new Uint8Array([...head, 0x4d, 0x54, 0x72, 0x6b, (len >>> 24) & 255, (len >> 16) & 255, (len >> 8) & 255, len & 255, ...body]);
+}
+
+/** A transcription as MIDI. quantized: the score's rhythm; otherwise the notes as played. */
+export function toMidi(sc, notesIn, { quantized = true } = {}) {
+  const grid = sc.grid, perQ = sc.compound ? 1.5 : 1;
+  const measures = sc.bars.map((b, i) => {
+    const gb = grid.bars[sc.start + i], k0 = i === 0 ? sc.pickup || 0 : 0, len = gb.beats - k0;
+    return { pos0: gb.b0 + k0, len, quarters: len * perQ, num: sc.compound ? len * 3 : len, den: sc.compound ? 8 : 4 };
+  });
+  const notes = quantized
+    ? sc.played.map((n) => ({ s: n.on / TPB, e: n.off / TPB, p: n.p, a: n.a }))
+    : notesIn.map((n) => ({ s: beatPos(grid, n.t0), e: beatPos(grid, n.t1), p: n.p, a: n.a == null ? 0.7 : n.a }));
+  return midiFile({ grid, measures, title: sc.title, key: sc.key, tracks: [{ program: sc.instrument.program || 0, notes }] });
 }

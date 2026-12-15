@@ -55,8 +55,26 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // isolated, which would block the YouTube player), and WebGPU on graphics cards Chrome hasn't enabled
 // it for by default on Linux. The app checks a card's first results against the processor's before
 // trusting it, and never uses a software renderer.
-app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
 app.commandLine.appendSwitch('enable-unsafe-webgpu');
+// The graphics card on Linux: Chromium reaches it for WebGPU through Vulkan, and turns that on by itself only
+// for some cards (Intel's newer ones; NVIDIA's with a recent driver, under Wayland). For the others it takes
+// Vulkan switched on for the whole window, under X11 (XWayland), which the Graphics card setting does at the
+// next start. A start that way that never gets as far as a drawn window goes back to the usual way.
+const GPU_FILE = path.join(app.getPath('userData'), 'graphics.json');
+const readGpu = () => { try { return JSON.parse(fs.readFileSync(GPU_FILE, 'utf8')) || {}; } catch (e) { return {}; } };
+const writeGpu = (o) => { try { fs.mkdirSync(path.dirname(GPU_FILE), { recursive: true }); fs.writeFileSync(GPU_FILE, JSON.stringify(o)); } catch (e) { /* stays as it is */ } };
+const gpuPrefs = readGpu();
+let gpuMode = process.platform === 'linux' && gpuPrefs.mode === 'vulkan' ? 'vulkan' : 'auto';
+let gpuFailed = !!gpuPrefs.failed;
+if (gpuMode === 'vulkan' && gpuPrefs.trial >= 2) { gpuMode = 'auto'; gpuFailed = true; writeGpu({ mode: 'auto', failed: true }); }
+else if (gpuMode === 'vulkan' && gpuPrefs.trial === 1) writeGpu({ mode: 'vulkan', trial: 2 });
+const features = ['SharedArrayBuffer'];
+if (gpuMode === 'vulkan') {
+  features.push('Vulkan', 'VulkanFromANGLE');
+  app.commandLine.appendSwitch('use-angle', 'vulkan');
+  app.commandLine.appendSwitch('ozone-platform', 'x11');
+}
+app.commandLine.appendSwitch('enable-features', features.join(','));
 
 let win = null;
 let appOrigin = null;
@@ -123,6 +141,27 @@ async function serveModel(name, res) {
     modelDownloads.delete(name);
   }
 }
+
+ipcMain.handle('gpu:info', async (e) => {
+  if (!fromApp(e)) return null;
+  let device = null;
+  try { const g = await app.getGPUInfo('basic'); device = (g.gpuDevice || []).find((d) => d.active) || (g.gpuDevice || [])[0] || null; } catch (err) { /* not known */ }
+  return { platform: process.platform, mode: gpuMode, failed: gpuFailed, status: app.getGPUFeatureStatus(), device };
+});
+// the window came up drawn: a start with Vulkan worked
+ipcMain.handle('gpu:ok', (e) => {
+  if (!fromApp(e)) return false;
+  const p = readGpu();
+  if (gpuMode === 'vulkan' && p.trial) writeGpu({ mode: 'vulkan' });
+  return true;
+});
+ipcMain.handle('gpu:mode', (e, mode) => {
+  if (!fromApp(e) || process.platform !== 'linux') return false;
+  writeGpu(mode === 'vulkan' ? { mode: 'vulkan', trial: 1 } : { mode: 'auto' });
+  app.relaunch();
+  app.quit();
+  return true;
+});
 
 ipcMain.handle('models:delete', async (e) => {
   if (!fromApp(e)) return false;

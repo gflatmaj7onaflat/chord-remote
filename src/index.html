@@ -18,15 +18,15 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
     <button type="button" role="tab" id="tab-track" aria-controls="screen-track" aria-selected="true">Track</button>
     <button type="button" role="tab" id="tab-pedals" aria-controls="screen-pedals" aria-selected="false">Footswitches</button>
   </nav>
-  <form class="src" id="srcForm" autocomplete="off">
-    <label class="btn" for="file" title="Open an audio or video file, or a saved project (Ctrl+O)">Open…<input id="file" type="file" accept="audio/*,video/*,.chordfeature,.chordremote,.mkv,.flac,.opus" hidden></label>
-    <input id="url" type="text" placeholder="Paste a YouTube link" spellcheck="false" aria-label="YouTube link">
-    <button type="submit">Load</button>
-  </form>
   <div class="top-grp">
+    <label class="btn" for="file" title="Open an audio or video file, or a saved project (Ctrl+O)">Open…<input id="file" type="file" accept="audio/*,video/*,.chordfeature,.chordremote,.mkv,.flac,.opus" hidden></label>
     <button type="button" id="saveProject" title="Save markers, loops, notes and settings for this recording as a project file (Ctrl+S)">Save</button>
     <button type="button" id="exportBtn" title="Save the selection or the whole track as a WAV file, with speed, pitch, mix and EQ applied">Export</button>
   </div>
+  <form class="src" id="srcForm" autocomplete="off" title="A YouTube video: paste its link, then Load">
+    <input id="url" type="text" placeholder="Paste a YouTube link" spellcheck="false" aria-label="YouTube link">
+    <button type="submit" title="Load the YouTube link">Load</button>
+  </form>
   <div class="top-grp top-end">
     <button type="button" class="gled" id="gled" title="Not listening. Click to start listening to your instrument." aria-label="Listen for gestures" aria-pressed="false"><span class="led"></span><span id="gledText">Gestures off</span></button>
     <button type="button" id="openSettings" aria-controls="drawer" aria-expanded="false">Settings</button>
@@ -41,7 +41,6 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <button type="button" class="ic" id="tBack" title="Back (←)" aria-label="Back"><svg viewBox="0 0 16 16"><path d="M8 2.5v11L1 8zM15 2.5v11L8 8z"/></svg></button>
       <button type="button" class="ic play" id="pp" title="Play / pause (Space)" aria-label="Play"><svg viewBox="0 0 16 16"><path id="ppIcon" d="M4 2.5v11l9-5.5z"/></svg></button>
       <button type="button" class="ic" id="tFwd" title="Forward (→)" aria-label="Forward"><svg viewBox="0 0 16 16"><path d="M1 2.5v11L8 8zM8 2.5v11L15 8z"/></svg></button>
-      <button type="button" class="tog" id="tLoop" aria-pressed="true" title="Loop the selection">Loop</button>
     </div>
     <div class="grp" aria-label="Speed">
       <span class="lbl opt">Speed</span>
@@ -67,6 +66,7 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
       <button type="button" class="tog" id="looperOut" aria-pressed="false" aria-controls="looperPedal" title="Looper: out or away; Space is its footswitch while it’s out (O)">Looper</button>
     </div>
     <div class="grp" aria-label="Analysis">
+      <button type="button" class="tog" id="tVideo" aria-pressed="true" aria-controls="videobox" disabled title="Show or hide the video">Video</button>
       <button type="button" class="tog" id="tSpec" aria-pressed="false" title="Spectrum, guessed notes and chord names for the selection">Spectrum</button>
       <button type="button" class="tog" id="tRoll" aria-pressed="false" title="Guessed notes along the waveform, piano-roll style">Notes</button>
       <button type="button" class="tog" id="tScore" aria-pressed="false" aria-controls="score" title="The score: the notes transcribed and written out on your bars">Score</button>
@@ -114,17 +114,22 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
   </section>
 
   <section class="score" id="score" hidden aria-label="Score">
+    <div class="score-grip" id="scGrip" role="separator" aria-orientation="horizontal" aria-label="Score height" tabindex="0" title="Drag to make the score taller or shorter (it grows with it). Double-click: its own height."></div>
     <div class="score-bar">
       <button type="button" class="primary" id="scGo" title="Hear the notes and write them out on the bars (finds the bars first if there are none)">Transcribe</button>
-      <button type="button" id="scBars" title="A measure marker on every bar, heard from the recording. Section markers stay; Ctrl+Z undoes it.">Find bars</button>
+      <div class="score-grp" role="group" aria-label="Bars">
+        <button type="button" id="scBars" title="A measure marker on every bar, heard from the recording. Section markers stay; Ctrl+Z undoes it.">Find bars</button>
+        <button type="button" class="score-tempo" id="scHalf" title="Half time: beats twice as long, half the tempo, the same time signature (Ctrl+Z undoes it)" aria-label="Half time">½×</button>
+        <button type="button" class="score-tempo" id="scDouble" title="Double time: twice as many beats, double the tempo, the same time signature (Ctrl+Z undoes it)" aria-label="Double time">2×</button>
+      </div>
       <label class="score-field">From <select id="scFrom"></select></label>
       <label class="score-field">Instrument <select id="scInstr"></select></label>
       <label class="score-field">Key <select id="scKey"></select></label>
-      <button type="button" id="scMore" title="The shortest note, triplets, the time, and what counts as a note">Rhythm and notes</button>
+      <button type="button" id="scMore" title="The time signature, the shortest note, triplets, and what counts as a note">Rhythm and notes</button>
       <span class="score-status" id="scStatus" role="status" aria-live="polite"></span>
       <div class="score-right">
-        <button type="button" class="ic" id="scZoomOut" title="Smaller" aria-label="Smaller"><svg viewBox="0 0 16 16"><path d="M2 7h12v2H2z"/></svg></button>
-        <button type="button" class="ic" id="scZoomIn" title="Larger" aria-label="Larger"><svg viewBox="0 0 16 16"><path d="M7 2h2v5h5v2H9v5H7V9H2V7h5z"/></svg></button>
+        <button type="button" id="scImport" title="Bring back a score you edited elsewhere (MusicXML or .mxl from MuseScore, Dorico, Sibelius or Finale): it lies on these bars and follows playback">Import</button>
+        <input id="scImportFile" type="file" accept=".musicxml,.xml,.mxl,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml" hidden>
         <button type="button" id="scExport" title="MusicXML, MIDI or a printed score">Export</button>
       </div>
     </div>
@@ -425,6 +430,11 @@ try { var v = JSON.parse(localStorage.getItem('chordRemote.themeVars') || 'null'
   <p class="dim" id="stemUsage"></p>
   <div class="fx-row"><button type="button" id="stemsClear">Delete kept stems</button><button type="button" id="modelClear">Delete the downloaded models</button></div>
   <small data-desc="s-stems">The models: stem separation (336 MB) and the bar finder (83 MB), each downloaded the first time it’s used.</small>
+  <h3 data-desc-head="s-gpu">Graphics card</h3>
+  <p class="dim" id="gpuStatus"></p>
+  <p class="dim small" id="gpuDetail" hidden></p>
+  <div class="fx-row" id="gpuRow" hidden><button type="button" id="gpuMode">Switch Vulkan on (restarts)</button></div>
+  <small data-desc="s-gpu">A graphics card makes stem separation and finding bars many times faster. Each card is checked against the processor once before it’s trusted.</small>
   <h3 data-desc-head="s-score">Transcription</h3>
   <p class="dim" id="noteUsage"></p>
   <div class="fx-row"><button type="button" id="notesClear">Delete kept transcriptions</button></div>

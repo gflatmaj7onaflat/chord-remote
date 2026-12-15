@@ -6,11 +6,13 @@
 import { $, esc, clamp, debounce } from './util.js';
 import * as BP from './basicpitch.js';
 import * as SC from './score.js';
+import * as BARS from './bars.js';
+import * as MX from './musicxml.js';
 import * as store from './notestore.js';
 import { decode44 } from './audiofile.js';
 import { fingerprint } from './project.js';
 import { STEMS } from './stems.js';
-import { initScoreView } from './scoreview.js';
+import { initScoreView, sheetOf } from './scoreview.js';
 import { onTheme } from './theme.js';
 
 const here = (p) => new URL(p, location.href).href;
@@ -19,7 +21,9 @@ const BEAT_MODEL = {
   web: { url: 'https://huggingface.co/musetric/beat-this-onnx/resolve/main/beat_this.onnx', size: 83143431, sha256: '078572af6ca47741e06a82d09525d13c793eaa8e311a8cf15e831dcd7e73f218', cache: true, host: 'Hugging Face' },
 };
 const VERDICTS = 'chordRemote.gpuVerdicts';
-export const SCORE_DEFAULTS = { instrument: 'auto', key: 'auto', sub: 4, triplets: true, meter: 'auto', single: null, onset: 0.5, frame: 0.3, minLenMs: 128, source: 'mix' };
+export const SCORE_DEFAULTS = { instrument: 'auto', key: 'auto', sub: 4, triplets: true, meter: 'auto', single: null, onset: 0.5, frame: 0.3, minLenMs: 128, source: 'mix', barBeats: 'same' };
+// beats in a bar: 'same' (one time signature, the one heard most), 'heard' (as heard: it may change), or a number
+const BAR_BEATS = [['same', 'One throughout'], [2, '2 beats'], [3, '3 beats'], [4, '4 beats'], [5, '5 beats'], [6, '6 beats'], [7, '7 beats'], ['heard', 'As heard (may change)']];
 const KEYS = [];
 for (let f = -6; f <= 6; f++) KEYS.push({ id: `${f},major`, fifths: f, mode: 'major' });
 for (let f = -6; f <= 6; f++) KEYS.push({ id: `${f},minor`, fifths: f, mode: 'minor' });
@@ -34,32 +38,76 @@ export function initTranscribe(app) {
     score: null, xml: '', error: '',
     settings: Object.assign({}, SCORE_DEFAULTS, S.score || {}),
     job: null, key: null, fromProject: false, beatModel: null,
+    imported: null, // a score read back in: { name, text, doc, score, laid, sheet, notes, semis }
   };
   const view = initScoreView(app, {
     view: $('#scView'), sheet: $('#scSheet'), head: $('#scHead'),
     onSeek: (t) => { P.seek(t); app.emit('seeked'); },
-    onLayout: (h) => { want = clamp(Math.ceil(h) + 16, 110, 360); fit(); },
+    size: (hz) => sizeStrip(hz),
   });
 
-  // The strip is as tall as the engraved score needs, but never so tall that the waveform (and the video,
-  // when there is one) is squeezed under the height it needs to be usable: in a short window the strip
-  // gives way and scrolls. (Squeezed below that, the waveform would spill over the panes under it.)
-  let want = 110;
-  const track = pane.parentElement, bar = pane.querySelector('.score-bar'), scView = $('#scView');
-  function fit() {
-    if (pane.hidden) return;
-    let used = bar.offsetHeight;
+  // The strip's height: its own (the score's height at the usual size) until its top edge is dragged, then
+  // the height it was dragged to; never so tall that the waveform (and the video, when there is one) is
+  // squeezed under the height it needs. The score is drawn to fill the strip's height.
+  const track = pane.parentElement, bar = pane.querySelector('.score-bar'), scView = $('#scView'), grip = $('#scGrip');
+  function room() {
+    let used = bar.offsetHeight + grip.offsetHeight;
     for (const el of track.children) {
       if (el === pane || el.id === 'work' || el.hidden || getComputedStyle(el).position === 'fixed') continue;
       used += el.offsetHeight;
     }
     const video = $('#videobox');
     const workMin = 170 + (video && !video.hidden ? 67 : 0) + 10; // the waveform's and the video's own minimums
-    const h = Math.round(Math.max(56, Math.min(want, track.clientHeight - used - workMin)));
+    return track.clientHeight - used - workMin;
+  }
+  const BORDER = 1;
+  function stripHeight(hz) {
+    const own = hz ? clamp(Math.round(hz * 0.9 + 20), 110, 360) : 130;
+    return Math.round(Math.max(56, Math.min(S.scoreH > 0 ? S.scoreH : own, room())));
+  }
+  /** Size the strip for a score hz pixels tall at zoom 1; returns the height to draw it in. */
+  function sizeStrip(hz) {
+    const h = stripHeight(hz);
     if (scView.style.height !== h + 'px') scView.style.height = h + 'px';
+    return scView.clientHeight - 6;
+  }
+  const refit = debounce(() => view.refit(), 160);
+  function fit() {
+    if (pane.hidden) return;
+    sizeStrip(view.natural());
+    if (view.hasScore()) refit();
   }
   const ro = new ResizeObserver(() => fit());
   for (const el of [track, bar, $('.toolbar'), $('#spec'), $('#videobox')]) if (el) ro.observe(el);
+  // drag the strip's top edge: taller or shorter, the score with it; a double-click gives it its own height back
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId); grip.classList.add('drag');
+    const y0 = e.clientY, h0 = scView.offsetHeight, max = Math.max(56, room() + (h0 - scView.offsetHeight));
+    const move = (ev) => {
+      const h = Math.round(clamp(h0 + (y0 - ev.clientY), 56, Math.max(56, max)));
+      scView.style.height = h + 'px';
+      S.scoreH = h;
+      view.preview((h - 6 - BORDER) / Math.max(1, h0 - 6 - BORDER), (h - h0) / 2);
+    };
+    const up = () => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      grip.classList.remove('drag');
+      app.save();
+      view.preview(1, 0);
+      fit();
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+  });
+  grip.addEventListener('dblclick', () => { S.scoreH = null; app.save(); fit(); });
+  grip.addEventListener('keydown', (e) => {
+    const d = e.key === 'ArrowUp' ? 12 : e.key === 'ArrowDown' ? -12 : 0;
+    if (!d) return;
+    e.preventDefault();
+    S.scoreH = clamp(scView.offsetHeight + d, 56, Math.max(56, room()));
+    app.save(); fit();
+  });
 
   // ------------------------------------------------------------ settings
   const instrSel = $('#scInstr'), keySel = $('#scKey'), fromSel = $('#scFrom');
@@ -98,21 +146,24 @@ export function initTranscribe(app) {
     const ins = SC.instrument(s.instrument), single = s.single == null ? ins.single : s.single;
     app.pop.show(r.left, r.bottom, `<h4>Rhythm and notes</h4>
       <label>Shortest note<select data-k="sub"><option value="4">Sixteenth</option><option value="2">Eighth</option></select></label>
-      <label>Time<select data-k="meter"><option value="auto">Automatic</option><option value="simple">Beats in two (4/4, 3/4…)</option><option value="compound">Beats in three (6/8, 12/8…)</option></select></label>
+      <label>Time signature<select data-k="barBeats">${BAR_BEATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label>Beats<select data-k="meter"><option value="auto">Automatic</option><option value="simple">Split in two (4/4, 3/4…)</option><option value="compound">Split in three (6/8, 12/8…)</option></select></label>
       <label class="check"><input type="checkbox" data-k="triplets"${s.triplets ? ' checked' : ''}> Triplets where they’re played</label>
       <label class="check"><input type="checkbox" data-k="single"${single ? ' checked' : ''}> One note at a time</label>
       <label>Split notes at softer attacks <input type="range" data-k="onset" min="0.25" max="0.85" step="0.05" value="${s.onset}"></label>
       <label>Notes heard less surely <input type="range" data-k="frame" min="0.15" max="0.6" step="0.05" value="${0.75 - s.frame}"></label>
       <label>Shortest note heard <output>${Math.round(s.minLenMs)} ms</output><input type="range" data-k="minLenMs" min="40" max="300" step="4" value="${s.minLenMs}"></label>
-      <p class="fx-note">The sliders change what counts as a note. Further right: more notes.</p>
+      <p class="fx-note">One time signature throughout lays the bars again at a steady count; as heard, a loud hit can start a bar of its own. The sliders change what counts as a note. Further right: more notes.</p>
       <div class="row"><button type="button" data-reset>Defaults</button><button type="button" class="primary" data-ok>Done</button></div>`, (el) => {
       el.querySelector('[data-k=sub]').value = String(s.sub);
       el.querySelector('[data-k=meter]').value = s.meter;
+      el.querySelector('[data-k=barBeats]').value = String(s.barBeats);
       const slide = debounce((k, v) => setSetting(k, v, { redecode: true }), 250);
       el.addEventListener('change', (ev) => {
         const k = ev.target.dataset.k;
         if (k === 'sub') setSetting('sub', +ev.target.value);
         else if (k === 'meter') setSetting('meter', ev.target.value);
+        else if (k === 'barBeats') { const v = ev.target.value; setBarBeats(/^\d+$/.test(v) ? +v : v); }
         else if (k === 'triplets') setSetting('triplets', ev.target.checked);
         else if (k === 'single') setSetting('single', ev.target.checked === ins.single ? null : ev.target.checked, { redecode: true });
       });
@@ -128,7 +179,7 @@ export function initTranscribe(app) {
       el.querySelector('[data-k=minLenMs]').previousElementSibling.textContent = Math.round(s.minLenMs) + ' ms';
       el.querySelector('[data-ok]').onclick = () => app.pop.close();
       el.querySelector('[data-reset]').onclick = () => {
-        const keep = { instrument: T.settings.instrument, key: T.settings.key, source: T.settings.source };
+        const keep = { instrument: T.settings.instrument, key: T.settings.key, source: T.settings.source, barBeats: T.settings.barBeats };
         T.settings = Object.assign({}, SCORE_DEFAULTS, keep);
         S.score = Object.assign({}, T.settings); app.save(); app.persist();
         app.pop.close(); decode();
@@ -148,7 +199,10 @@ export function initTranscribe(app) {
       else if (j.kind === 'beats') s = `Finding bars${j.device === 'gpu' ? ' on the graphics card' : ''}… ${pct(j.done, j.total)}`;
       else s = `Hearing the notes… ${pct(j.done, j.total)}`;
     } else if (T.error) s = T.error;
-    else if (T.notes) {
+    else if (T.imported) {
+      const I = T.imported, parts = I.score.parts.length;
+      s = I.laid ? `${I.name}: ${I.score.count} measures${parts > 1 ? `, ${parts} parts` : ''}, laid on the bars. Transcribe again or close it to go back.` : `${I.name} needs bars to lie on: use Find bars, or add measure markers.`;
+    } else if (T.notes) {
       const src = T.meta && T.meta.source !== 'mix' ? `the ${T.meta.source} stem` : 'the whole mix';
       const bars = T.score ? T.score.bars.length : 0;
       s = `${T.notes.length} notes from ${src}` + (bars ? `, ${bars} bars` : '') + (T.fromProject ? ' (from the project file)' : '');
@@ -157,18 +211,25 @@ export function initTranscribe(app) {
       else if (T.meta && T.settings.source !== T.meta.source && fromSel.value === T.settings.source) s += `. Transcribe again to hear ${T.settings.source === 'mix' ? 'the whole mix' : `the ${T.settings.source} stem`}.`;
     } else if (P.kind === 'yt') s = 'YouTube doesn’t share its audio: open the recording as a file to transcribe it.';
     status.textContent = s;
-    $('#scGo').textContent = j ? 'Stop' : T.notes ? 'Transcribe again' : 'Transcribe';
-    $('#scGo').classList.toggle('primary', !T.notes || !!j);
+    status.title = s;
+    $('#scGo').textContent = j ? 'Stop' : T.notes || T.imported ? 'Transcribe again' : 'Transcribe';
+    $('#scGo').classList.toggle('primary', !(T.notes || T.imported) || !!j);
     const can = !!app.media && P.kind === 'audio';
     $('#scGo').disabled = !can;
     for (const b of [$('#scBars'), $('#mkFind')]) b.disabled = !can || !!j;
-    $('#scExport').disabled = !T.score;
+    const hasBars = !!app.media && doc.barGrid(app.view.duration).length > 1;
+    for (const b of [$('#scHalf'), $('#scDouble')]) b.disabled = !hasBars || !!j;
+    $('#scExport').disabled = !(T.score || (T.imported && T.imported.laid));
+    $('#scImport').disabled = !app.media || !!j;
+    // an imported score is what it is: the transcription's settings wait until it's closed
+    for (const el of [instrSel, keySel]) el.disabled = !!T.imported;
     empty();
   }
   function empty() {
     const el = $('#scEmpty');
     let msg = '';
     if (!app.media) msg = 'Open a recording, then Transcribe writes out its notes here.';
+    else if (T.imported) msg = T.imported.laid ? '' : 'The imported score needs bars to lie on: use Find bars, or add measure markers.';
     else if (P.kind !== 'audio') msg = 'Transcribing needs the recording’s audio: open it as a file.';
     else if (!T.notes && !T.job) msg = 'Transcribe hears the notes and writes them out on your bars. Without measure markers it finds the bars first.';
     else if (T.notes && !T.score && !T.job) msg = T.notes.length ? 'No bars to write the notes on: add measure markers, or use Find bars.' : 'No notes heard. Try the sliders under Rhythm and notes, further right.';
@@ -230,13 +291,11 @@ export function initTranscribe(app) {
       const m = await runWorker('beats', { audio, model: Object.assign({}, model, { url: here(model.url) }), device: S.stemDevice === 'cpu' ? 'cpu' : 'auto', gpuVerdicts: verdicts(), allowSoftwareGpu: !!(app.stems && app.stems.allowSoftwareGpu) }, [audio.buffer]);
       endJob();
       if (app.media !== media) return false;
-      const n = doc.setBars(m.beats, m.downbeats, app.view.duration);
-      if (!n) { say('No beat found: mark the bars by hand.'); return false; }
-      const ms = doc.measures(app.view.duration), counts = {};
-      for (const x of ms) counts[x.beats] = (counts[x.beats] || 0) + 1;
-      const common = +Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
-      const spb = (m.beats[m.beats.length - 1] - m.beats[0]) / (m.beats.length - 1);
-      app.toast(`Found ${ms.length} bars`, `mostly ${common}/4, about ${Math.round(60 / spb)} BPM. Undo (Ctrl+Z) puts the old markers back.`);
+      const flags = new Set(m.downbeats.map((t) => m.beats.indexOf(t)).filter((i) => i >= 0));
+      const found = BARS.compact({ t: m.beats, d: m.strength || m.beats.map((_, i) => (flags.has(i) ? 3 : -3)), f: [...flags] });
+      const r = found ? layAndSet(found) : null;
+      if (!r) { say('No beat found: mark the bars by hand.'); return false; }
+      app.toast(`Found ${r.bars} bars`, `${r.count ? `${r.count}/4 throughout` : `mostly ${r.common}/4`}, about ${r.bpm} BPM. Undo (Ctrl+Z) puts the old markers back.`);
       say('');
       return true;
     } catch (e) {
@@ -247,10 +306,46 @@ export function initTranscribe(app) {
     }
   }
 
+  /** Lay the bars from what was heard, with the time signature setting, as one undo step. */
+  function layAndSet(found) {
+    const r = BARS.layBars(found, T.settings.barBeats);
+    if (!r.downbeats.length || r.beats.length < 2) return null;
+    const dur = app.view.duration;
+    doc.setBars(r.beats, r.downbeats, dur, BARS.compact(found));
+    const ms = doc.measures(dur), counts = {};
+    for (const x of ms) counts[x.beats] = (counts[x.beats] || 0) + 1;
+    const common = +Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+    const spb = (r.beats[r.beats.length - 1] - r.beats[0]) / (r.beats.length - 1);
+    return { bars: ms.length, count: r.count, common, bpm: Math.round(60 / spb) };
+  }
+  /** What was heard (or, for bars marked by hand, the bars as they are). */
+  const heard = () => doc.found || BARS.foundFromBars(doc.barGrid(app.view.duration));
+  const shownCount = (found) => (typeof T.settings.barBeats === 'number' ? T.settings.barBeats : BARS.typicalCount(found));
+  /** Half or double time: the beats at half or twice the pace, the bars with them. */
+  function tempoBy(f) {
+    const found = heard();
+    if (!found) { app.toast('No bars yet', 'Find bars first, or mark them.'); return; }
+    const next = (f < 1 ? BARS.halfTime : BARS.doubleTime)(found, shownCount(BARS.normalise(found)));
+    const r = next && layAndSet(next);
+    if (!r) { app.toast('That didn’t leave any bars', ''); return; }
+    app.toast(f < 1 ? 'Half time' : 'Double time', `${r.bars} bars at about ${r.bpm} BPM. Undo (Ctrl+Z) goes back.`);
+    say();
+  }
+  /** The time signature setting: the bars laid again from what was heard. */
+  function setBarBeats(v) {
+    T.settings.barBeats = v;
+    S.score = Object.assign({}, T.settings); app.save(); app.persist();
+    const found = app.media && heard();
+    if (!found) return;
+    const r = layAndSet(found);
+    if (r) app.toast(r.count ? `${r.count}/4 throughout` : 'Bars as heard', `${r.bars} bars. Undo (Ctrl+Z) goes back.`);
+  }
+
   /** Transcribe: find the bars if there are none, hear the notes, write the score. */
   async function transcribe() {
     if (T.job) { stop(); return; }
     if (!app.media || P.kind !== 'audio') return;
+    if (T.imported) closeImport();
     const media = app.media, source = T.settings.source;
     // no bars: find them first (if that fails, the notes still come, and the pane says what's missing)
     if (!doc.barGrid(app.view.duration).length && !(await findBars()) && T.error) app.toast('No bars found', T.error.replace(/^Couldn’t find the bars: /, ''));
@@ -278,6 +373,8 @@ export function initTranscribe(app) {
   $('#scGo').addEventListener('click', () => transcribe());
   $('#scBars').addEventListener('click', () => findBars());
   $('#mkFind').addEventListener('click', () => findBars());
+  $('#scHalf').addEventListener('click', () => tempoBy(0.5));
+  $('#scDouble').addEventListener('click', () => tempoBy(2));
 
   // ------------------------------------------------- notes and the score
   /** Notes from what the network heard, with the current settings. */
@@ -311,19 +408,90 @@ export function initTranscribe(app) {
         if (T.score) T.xml = SC.toMusicXML(T.score, { date: new Date().toISOString().slice(0, 10) });
       } catch (e) { console.error(e); T.error = 'Couldn’t write the score: ' + e.message; }
     }
+    if (T.imported) layImport();
     keyOptions();
     say();
     app.view.dirty = true;
-    if (T.score && !pane.hidden) view.show(T.score).catch((e) => { T.error = 'Couldn’t draw the score: ' + e.message; say(); });
-    else if (!T.score) { view.clear(); want = 110; fit(); }
+    draw();
     app.emit('transcription');
   }
   const rebuild = debounce(rebuildNow, 120);
+  /** What the strip shows: an imported score, else the transcription's. */
+  function sheet() {
+    if (T.imported) return T.imported.sheet || null;
+    return T.score ? sheetOf(T.score) : null;
+  }
+  function draw() {
+    const sh = sheet();
+    if (sh && !pane.hidden) view.show(sh).catch((e) => { T.error = 'Couldn’t draw the score: ' + e.message; say(); });
+    else if (!sh) { view.clear(); fit(); }
+  }
   // the bars or the pitch changed: write the score again
-  doc.on('change', (why) => { if (T.notes && why !== 'drag') rebuild(); });
+  doc.on('change', (why) => { if ((T.notes || T.imported) && why !== 'drag') rebuild(); say(); });
   let lastSemis = P.semis;
   P.on('fx', () => { if (P.semis !== lastSemis) { lastSemis = P.semis; if (T.notes) rebuild(); } });
-  onTheme(() => { if (T.score && !pane.hidden) view.show(T.score).catch(() => {}); });
+  onTheme(() => { if (sheet() && !pane.hidden) draw(); });
+
+  // -------------------------------------------------------------- import
+  /** Lay the imported score on the bars as they are now. */
+  function layImport() {
+    const I = T.imported;
+    const bars = app.media ? doc.barGrid(app.view.duration) : [];
+    const laid = bars.length > 1 ? MX.layOnBars(I.score, bars) : null;
+    I.laid = laid;
+    I.sheet = laid ? { n: I.score.count, grid: laid.grid, xml: (from, to) => MX.sliceXML(I.doc, from, to), span: (i) => laid.spans[i] } : null;
+    // the roll shows the recording's pitch: the score was written at the pitch shift there was when it came in
+    I.notes = laid ? laid.notes.map((n) => ({ t0: n.t0, t1: n.t1, p: n.p - (I.semis || 0), a: 0.7 })) : null;
+  }
+  /** Read a score file (MusicXML or .mxl) and lay it on the bars, finding them first if there are none. */
+  async function importScore(file, { text } = {}) {
+    if (!app.media || T.job) return false;
+    const media = app.media;
+    let doc2, score, xml;
+    try {
+      xml = text != null ? text : await MX.scoreText(new Uint8Array(await file.arrayBuffer()));
+      doc2 = MX.parseXML(xml);
+      score = MX.readScore(doc2);
+      if (!score.count) throw new Error('the score has no measures');
+    } catch (e) {
+      app.toast('Couldn’t import the score', e.message);
+      return false;
+    }
+    if (doc.barGrid(app.view.duration).length < 2 && P.kind === 'audio') await findBars();
+    if (app.media !== media) return false;
+    T.imported = { name: file ? file.name : 'Score', text: xml, doc: doc2, score, laid: null, sheet: null, notes: null, semis: P.semis || 0 };
+    T.error = '';
+    rebuildNow();
+    if (T.imported && T.imported.laid) app.toast('Score imported', `${score.count} measures on the bars. It follows playback.`);
+    persistImport();
+    return true;
+  }
+  function closeImport() {
+    if (!T.imported) return;
+    T.imported = null;
+    persistImport();
+    rebuildNow();
+  }
+  // kept with the recording (the browser's storage) so it's there when the recording opens again
+  function persistImport() {
+    const k = T.key;
+    if (!k) return;
+    try {
+      if (T.imported) localStorage.setItem('chordFeature.import.' + k, JSON.stringify({ name: T.imported.name, text: T.imported.text, semis: T.imported.semis }));
+      else localStorage.removeItem('chordFeature.import.' + k);
+    } catch (e) { /* too big to keep: it stays for this session */ }
+  }
+  function restoreImport(saved) {
+    if (!saved || typeof saved.text !== 'string') return false;
+    try {
+      const d = MX.parseXML(saved.text), score = MX.readScore(d);
+      T.imported = { name: saved.name || 'Score', text: saved.text, doc: d, score, laid: null, sheet: null, notes: null, semis: saved.semis || 0 };
+      return true;
+    } catch (e) { return false; }
+  }
+  const importInput = $('#scImportFile');
+  $('#scImport').addEventListener('click', () => importInput.click());
+  importInput.addEventListener('change', () => { const f = importInput.files[0]; importInput.value = ''; if (f) importScore(f); });
 
   // -------------------------------------------------------------- export
   const baseName = () => (app.media ? app.media.name.replace(/\.[^.]+$/, '') : 'Transcription');
@@ -350,8 +518,9 @@ export function initTranscribe(app) {
     document.body.classList.add('printing-score');
     const letter = /^en-(US|CA)|^es-(MX|US)/.test(navigator.language || '');
     try {
-      if (!T.xml) throw new Error('there’s no score to print');
-      await view.pages(box, T.xml, { letter, title: true });
+      const xml = T.imported ? T.imported.text : T.xml;
+      if (!xml) throw new Error('there’s no score to print');
+      await view.pages(box, xml, { letter, title: true });
       if (!box.querySelector('svg')) throw new Error('the pages didn’t come out');
       // let the pages be laid out and painted before printing them
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -366,21 +535,43 @@ export function initTranscribe(app) {
       box.innerHTML = '';
     }
   }
+  /** MIDI of the imported score, each part on a channel of its own, in time with the recording. */
+  function importedMidi() {
+    const I = T.imported, L = I.laid, m0 = I.score.parts[0].measures;
+    const measures = L.spans.map((sp, k) => {
+      const m = m0[k] || m0[m0.length - 1], quarters = sp.whole * 4;
+      return { pos0: sp.pos0, len: sp.len, quarters, num: Math.max(1, Math.round((quarters * m.beatType) / 4)), den: m.beatType };
+    });
+    const tracks = L.parts.map((p) => ({ program: p.program == null ? 0 : p.program, drums: p.drums, notes: p.notes }));
+    return SC.midiFile({ grid: L.grid, measures, title: I.score.title || baseName(), key: null, tracks });
+  }
   $('#scExport').addEventListener('click', (e) => {
-    if (!T.score) return;
+    const I = T.imported;
+    if (!T.score && !(I && I.laid)) return;
     const r = e.currentTarget.getBoundingClientRect();
-    app.pop.show(r.left, r.bottom, `<h4>Export the score</h4>
+    const pdf = `<button type="button" data-x="pdf">${app.desktop ? 'PDF' : 'Print or PDF'}</button>`;
+    const body = I
+      ? `<h4>The imported score</h4>
+      <button type="button" data-x="xml">MusicXML</button>
+      <button type="button" data-x="midi">MIDI</button>
+      ${pdf}
+      <button type="button" data-x="close">Close it${T.notes ? ', back to the transcription' : ''}</button>
+      <p class="fx-note">The MIDI file follows the recording’s tempo beat by beat, so dropped into a DAW at 0:00 it lines up with it.</p>`
+      : `<h4>Export the score</h4>
       <button type="button" data-x="xml">MusicXML</button>
       <button type="button" data-x="midi">MIDI, as written</button>
       <button type="button" data-x="played">MIDI, as played</button>
-      <button type="button" data-x="pdf">${app.desktop ? 'PDF' : 'Print or PDF'}</button>
-      <p class="fx-note">MusicXML opens in MuseScore, Dorico, Sibelius and Finale for editing. Both MIDI files follow the recording’s tempo beat by beat, so dropped into a DAW at 0:00 they line up with it.</p>`, (el) => {
+      ${pdf}
+      <p class="fx-note">MusicXML opens in MuseScore, Dorico, Sibelius and Finale for editing; Import brings it back here. Both MIDI files follow the recording’s tempo beat by beat, so dropped into a DAW at 0:00 they line up with it.</p>`;
+    app.pop.show(r.left, r.bottom, body, (el) => {
       el.addEventListener('click', async (ev) => {
         const x = ev.target.dataset && ev.target.dataset.x;
         if (!x) return;
         app.pop.close();
         let where = null;
-        if (x === 'xml') where = await saveBytes(new TextEncoder().encode(T.xml), 'musicxml', 'musicxml', 'application/vnd.recordare.musicxml+xml');
+        if (x === 'close') { closeImport(); return; }
+        if (x === 'xml') where = await saveBytes(new TextEncoder().encode(I ? I.text : T.xml), 'musicxml', 'musicxml', 'application/vnd.recordare.musicxml+xml');
+        else if (I && x === 'midi') where = await saveBytes(importedMidi(), 'midi', 'mid', 'audio/midi');
         else if (x === 'midi' || x === 'played') {
           const shift = P.semis || 0, notes = shift ? T.notes.map((n) => ({ ...n, p: n.p + shift })) : T.notes;
           where = await saveBytes(SC.toMidi(T.score, notes, { quantized: x === 'midi' }), 'midi', 'mid', 'audio/midi');
@@ -389,16 +580,13 @@ export function initTranscribe(app) {
       });
     });
   });
-  $('#scZoomIn').addEventListener('click', () => { S.scoreZoom = view.setZoom(view.zoom * 1.15); app.save(); });
-  $('#scZoomOut').addEventListener('click', () => { S.scoreZoom = view.setZoom(view.zoom / 1.15); app.save(); });
-  if (S.scoreZoom) view.setZoom(S.scoreZoom);
 
   // ---------------------------------------------------------- pane toggle
   function setVisible(on) {
     S.showScore = !!on; app.save();
     pane.hidden = !on;
     $('#tScore').setAttribute('aria-pressed', String(!!on));
-    if (on) { showSettings(); if (T.score) view.show(T.score).catch(() => {}); else say(); fit(); }
+    if (on) { showSettings(); say(); fit(); draw(); }
     app.view.dirty = true;
   }
   $('#tScore').addEventListener('click', () => setVisible(pane.hidden));
@@ -407,7 +595,7 @@ export function initTranscribe(app) {
   /** A recording was opened (or closed): its settings, and its notes if they were kept. */
   T.restore = async (saved, fromProject) => {
     if (T.job) stop();
-    T.raw = null; T.meta = null; T.notes = null; T.score = null; T.xml = ''; T.error = ''; T.fromProject = false; T.key = null;
+    T.raw = null; T.meta = null; T.notes = null; T.score = null; T.xml = ''; T.error = ''; T.fromProject = false; T.key = null; T.imported = null;
     view.clear();
     T.settings = Object.assign({}, SCORE_DEFAULTS, S.score || {}, saved || {});
     showSettings(); say();
@@ -415,25 +603,35 @@ export function initTranscribe(app) {
     if (!media || media.kind !== 'file') { rebuild(); return; }
     T.key = await store.keyFor(fingerprint(media));
     if (app.media !== media) return;
+    // an imported score: from the project file, else the one kept with this recording
+    let kept = null;
+    try { kept = JSON.parse(localStorage.getItem('chordFeature.import.' + T.key) || 'null'); } catch (e) { kept = null; }
+    restoreImport((fromProject && fromProject.imported) || kept);
     const got = store.has(T.key) ? await store.load(T.key) : null;
     if (app.media !== media) return;
     if (got) { T.raw = { frames: got.meta.frames, note: got.note, onset: got.onset }; T.meta = got.meta; decode(); return; }
-    if (fromProject && Array.isArray(fromProject.notes)) {
+    if (fromProject && Array.isArray(fromProject.notes) && fromProject.notes.length) {
       T.notes = fromProject.notes.filter((x) => Array.isArray(x) && x.length >= 3).map(([t0, t1, p, a]) => ({ t0: +t0, t1: +t1, p: p | 0, a: a == null ? 0.7 : +a }));
       T.meta = { source: fromProject.source || 'mix', rate: 1 };
       T.fromProject = true;
     }
     rebuild();
   };
-  /** For project files: the notes themselves (the maps stay in this browser's storage). */
-  T.forProject = () => (T.notes ? { source: (T.meta && T.meta.source) || 'mix', notes: T.notes.map((x) => [+x.t0.toFixed(3), +x.t1.toFixed(3), x.p, +x.a.toFixed(2)]) } : null);
+  /** For project files: the notes themselves (the maps stay in this browser's storage), and an imported score. */
+  T.forProject = () => {
+    if (!T.notes && !T.imported) return null;
+    const out = { source: (T.meta && T.meta.source) || 'mix', notes: (T.notes || []).map((x) => [+x.t0.toFixed(3), +x.t1.toFixed(3), x.p, +x.a.toFixed(2)]) };
+    if (T.imported) out.imported = { name: T.imported.name, text: T.imported.text, semis: T.imported.semis };
+    return out;
+  };
   T.clearKept = () => store.clear();
   T.usage = () => store.usage();
   app.on('stems', () => { if (!fromSel.matches(':focus')) fromOptions(); });
   app.on('media', () => { if (!app.media) T.restore(null); fromOptions(); say(); });
 
-  // the transcribed notes, for the piano roll, as they play (after a pitch shift)
-  T.rollNotes = () => (T.notes ? T.notes : null);
+  // the notes for the piano roll: the imported score's, else the transcription's
+  T.rollNotes = () => (T.imported && T.imported.notes ? T.imported.notes : T.notes ? T.notes : null);
+  T.importScore = importScore; // (tests)
   T.view = view; // (tests)
   T.frame = (t) => { if (!pane.hidden) view.frame(t); };
   setVisible(!!S.showScore);

@@ -22,6 +22,7 @@ import { initLicks } from './licks.js';
 import { initPedals } from './pedals.js';
 import { initWheel } from './wheel.js';
 import { initTranscribe } from './transcribe.js';
+import { initGpu } from './gpu.js';
 
 const app = new Emitter();
 app.S = loadSettings();
@@ -74,11 +75,26 @@ function showEmpty(kind, a, b) {
 }
 function hideEmpty() { empty.hidden = true; }
 
+// the video box: there when the recording has a picture, unless it's hidden with the Video button (a YouTube
+// player stays: YouTube's terms don't allow playing its videos with the picture hidden)
+let hasVideo = false, isYt = false;
 function showVideo(on, yt) {
-  videobox.hidden = !on; split.hidden = !on;
+  hasVideo = !!on; isYt = !!yt;
+  const shown = hasVideo && (isYt || S.showVideo !== false);
+  videobox.hidden = !shown; split.hidden = !shown;
   video.hidden = !!yt; $('#ytwrap').hidden = !yt;
   work.style.setProperty('--video-h', Math.round(clamp(S.videoH || 0.42, 0.15, 0.8) * 100) + '%');
+  const b = $('#tVideo');
+  b.disabled = !hasVideo || isYt;
+  b.setAttribute('aria-pressed', String(shown));
+  b.title = !hasVideo ? 'This recording has no video' : isYt ? 'YouTube’s player has to stay on screen' : shown ? 'Hide the video' : 'Show the video';
 }
+$('#tVideo').addEventListener('click', () => {
+  if (!hasVideo || isYt) return;
+  S.showVideo = S.showVideo === false; app.save();
+  showVideo(hasVideo, isYt);
+  view.dirty = true;
+});
 // drag the bar between video and waveform
 split.addEventListener('pointerdown', (e) => {
   split.setPointerCapture(e.pointerId); split.classList.add('drag');
@@ -277,7 +293,7 @@ function restoreState(name) {
   if (fxPanel) fxPanel.render();
   app.stems.setMixState(fx.stems);
   app.transcription.restore(st && st.score, pending && pending.transcription);
-  app.loopOn = !(st && st.loopOn === false);
+  app.loopOn = true; // a selection loops (Looping on/off, Ctrl+L, can still turn it off for a while)
   pendingView = st || null;
   if (P.kind !== 'yt') applyPendingView();
   const n = doc.markers.length + doc.texts.length + doc.loops.length;
@@ -651,8 +667,6 @@ function renderToolbar() {
   const pr = $('#pitchRead'); pr.textContent = pitchLabel(P.semis, P.cents); pr.classList.toggle('on', !!(P.semis || P.cents));
   pr.disabled = !!(P.has() && !P.canPitch());
   pr.title = pr.disabled ? 'Pitch shift works on files you open, not on YouTube or in simple mode' : 'Pitch and tuning';
-  const lt = $('#tLoop'); lt.setAttribute('aria-pressed', String(app.loopOn));
-  lt.title = app.loopOn ? (view.sel ? 'Looping the selection. Click to play straight through.' : 'Loop is on: select a passage to loop it') : 'Loop is off: the selection plays once';
   for (const id of ['tStart', 'tBack', 'pp', 'tFwd', 'mkS', 'mkM', 'mkB', 'mkT', 'zOut', 'zIn', 'zFit', 'saveProject']) $('#' + id).disabled = !has;
   $('#exportBtn').disabled = !(app.media && P.kind === 'audio');
 }
@@ -660,7 +674,6 @@ $('#pp').addEventListener('click', () => P.toggle());
 $('#tStart').addEventListener('click', () => commands.toStart.run());
 $('#tBack').addEventListener('click', () => back());
 $('#tFwd').addEventListener('click', () => forward());
-$('#tLoop').addEventListener('click', () => { app.loopOn = !app.loopOn; applyLoop(); schedulePersist(); });
 $('#speedRead').addEventListener('click', () => fx.toggle('speed'));
 $('#pitchRead').addEventListener('click', () => fx.toggle('tuning'));
 $('#openFx').addEventListener('click', () => fx.toggle());
@@ -860,8 +873,9 @@ async function fillOutputs() {
   if (sel.disabled) { $('#outDevNote').textContent = 'This browser always plays through the system default output.'; $('#outDevNote').classList.add('warn'); }
 }
 $('#outDev').addEventListener('change', (e) => { S.outputDevice = e.target.value; app.save(); if (outP) outP.then(applySink).catch(() => {}); else applySink(null); });
-function openDrawer() { fillOutputs(); renderStemUsage(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false; $('#openSettings').setAttribute('aria-expanded', 'true'); keys.render($('#keys')); $('#closeSettings').focus(); }
+function openDrawer() { fillOutputs(); renderStemUsage(); gpu.render(); drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false; $('#openSettings').setAttribute('aria-expanded', 'true'); keys.render($('#keys')); $('#closeSettings').focus(); }
 function closeDrawer() { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); scrim.hidden = true; $('#openSettings').setAttribute('aria-expanded', 'false'); }
+const gpu = initGpu(app);
 $('#openSettings').addEventListener('click', openDrawer);
 $('#closeSettings').addEventListener('click', closeDrawer);
 scrim.addEventListener('click', closeDrawer);

@@ -1,7 +1,7 @@
 {
   "name": "chord-feature",
   "productName": "Chord Feature",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Slow-down, looping and transcription player with stem separation, controlled by chords and slides played on your instrument",
   "homepage": "https://github.com/gflatmaj7onaflat/chord-remote",
   "repository": {
