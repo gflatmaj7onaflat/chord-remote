@@ -1,0 +1,9 @@
+basic-pitch.onnx is Basic Pitch's note transcription model (ICASSP 2022), Copyright 2022 Spotify AB, under the
+Apache License 2.0 (basic-pitch-LICENSE.txt), unchanged from basic_pitch/saved_models/icassp_2022/nmp.onnx in
+https://github.com/spotify/basic-pitch. Chord Feature's js/basicpitch.js ports its windowing and note creation.
+
+Beat This! (Foscarin, Schlüter & Widmer, ISMIR 2024; https://github.com/CPJKU/beat_this), the beat and downbeat
+tracker, is MIT-licensed code and weights, Copyright (c) 2024 Institute of Computational Perception, JKU Linz.
+Chord Feature downloads its final0 network the first time bars are found: the ONNX export published with
+@jgorset/beat-this (MIT, Copyright (c) 2026 Johannes Gorset), whose preprocessing and inference it uses too.
+Training data for the models is not included; see the upstream projects for its terms.

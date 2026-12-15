@@ -26,6 +26,19 @@ esbuild.buildSync({
   entryPoints: [here('src/js/stemsworker.js')], bundle: true, format: 'esm', target: ['chrome120'], outfile: path.join(out, 'stemsworker.js'),
   minify: true, legalComments: 'inline', logLevel: 'warning',
 });
+// transcription: its worker (bars with Beat This!, notes with Basic Pitch), the note model, which is small
+// enough to ship (the bar finder's weights download when first needed), and the score engraver
+esbuild.buildSync({
+  entryPoints: [here('src/js/transcribeworker.js')], bundle: true, format: 'esm', target: ['chrome120'], outfile: path.join(out, 'transcribeworker.js'),
+  minify: true, legalComments: 'inline', logLevel: 'warning',
+});
+fs.mkdirSync(path.join(out, 'models'), { recursive: true });
+for (const f of ['basic-pitch.onnx', 'basic-pitch-LICENSE.txt', 'NOTICE.txt']) fs.copyFileSync(here('src/models', f), path.join(out, 'models', f));
+fs.copyFileSync(here('src/js/beatthis/LICENSE.txt'), path.join(out, 'models/beat-this-LICENSE.txt'));
+const osmdDir = here('node_modules/opensheetmusicdisplay');
+fs.copyFileSync(path.join(osmdDir, 'build/opensheetmusicdisplay.min.js'), path.join(out, 'vendor/osmd.min.js'));
+fs.copyFileSync(path.join(osmdDir, 'LICENSE'), path.join(out, 'vendor/osmd-LICENSE.txt'));
+fs.copyFileSync(path.join(osmdDir, 'build/opensheetmusicdisplay.min.js.LICENSE.txt'), path.join(out, 'vendor/osmd-bundled-LICENSES.txt'));
 fs.mkdirSync(path.join(out, 'stems'), { recursive: true });
 for (const f of ['htdemucs.onnx', 'htdemucs.json']) fs.copyFileSync(here('src/stems', f), path.join(out, 'stems', f));
 const ortDir = here('node_modules/onnxruntime-web/dist');
@@ -46,8 +59,8 @@ for (const f of pedalArt) fs.copyFileSync(here('src/pedals', f), path.join(out, 
 for (const f of ['manifest.webmanifest', 'favicon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) fs.copyFileSync(here('src/pwa', f), path.join(out, f));
 
 const hash = crypto.createHash('sha1');
-for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest', ...pedalArt.map((f) => 'pedals/' + f)]) hash.update(fs.readFileSync(path.join(out, f)));
+for (const f of ['index.html', 'app.css', 'app.js', 'stemsworker.js', 'transcribeworker.js', 'vendor/SignalsmithStretch.js', 'manifest.webmanifest', ...pedalArt.map((f) => 'pedals/' + f)]) hash.update(fs.readFileSync(path.join(out, f)));
 const version = hash.digest('hex').slice(0, 10);
 fs.writeFileSync(path.join(out, 'sw.js'), fs.readFileSync(here('src/pwa/sw.js'), 'utf8').replace('__VERSION__', version).replace('__PEDAL_FILES__', JSON.stringify(pedalArt.map((f) => './pedals/' + f))));
 const kb = (f) => (fs.statSync(path.join(out, f)).size / 1024).toFixed(0) + ' KB';
-console.log(`app/: app.js ${kb('app.js')}, app.css ${kb('app.css')}, stretch ${kb('vendor/SignalsmithStretch.js')}, stems worker ${kb('stemsworker.js')}; service worker ${version}`);
+console.log(`app/: app.js ${kb('app.js')}, app.css ${kb('app.css')}, stretch ${kb('vendor/SignalsmithStretch.js')}, stems worker ${kb('stemsworker.js')}, transcription worker ${kb('transcribeworker.js')}, engraver ${kb('vendor/osmd.min.js')}; service worker ${version}`);

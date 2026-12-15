@@ -12,4 +12,7 @@ contextBridge.exposeInMainWorld('chordRemoteDesktop', {
   readMedia: (mediaPath) => ipcRenderer.invoke('media:read', String(mediaPath)),
   saveAudio: (bytes, opts) => ipcRenderer.invoke('audio:save', bytes, opts || {}),
   saveAudioFiles: (files) => ipcRenderer.invoke('audio:saveMany', files),
+  saveFile: (bytes, opts) => ipcRenderer.invoke('file:save', bytes, opts || {}),
+  savePdf: (opts) => ipcRenderer.invoke('pdf:save', opts || {}),
+  deleteModels: () => ipcRenderer.invoke('models:delete'),
 });

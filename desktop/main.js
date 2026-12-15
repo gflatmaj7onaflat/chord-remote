@@ -4,8 +4,9 @@
 // http origin (they refuse pages opened from disk), and 127.0.0.1 counts as a secure origin, so the
 // microphone works. The port is fixed because settings are stored per address.
 'use strict';
-const { app, BrowserWindow, session, shell, systemPreferences, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, session, shell, systemPreferences, ipcMain, dialog, net } = require('electron');
 const http = require('http');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -60,11 +61,81 @@ app.commandLine.appendSwitch('enable-unsafe-webgpu');
 let win = null;
 let appOrigin = null;
 
+// ------------------------------------------------------------------ downloaded models
+// The bar finder's weights (83 MB) don't ship with the app. The first time bars are found, the page asks
+// for /downloads/beat-this.onnx: this process fetches the file from GitHub (whose downloads a web page
+// can't read), passes it on as it arrives, checks it and keeps it with the app's data for next time.
+const MODEL_FILES = {
+  'beat-this.onnx': {
+    url: 'https://github.com/jgorset/beat-this/releases/download/v1.0.0/beat-this.onnx',
+    size: 83008106, sha256: '5d8a94ce99fb33a6b26df6f6d8076decd52b8fd9439e3206d9b8bcdb1c2881bd',
+  },
+};
+const modelDir = () => path.join(app.getPath('userData'), 'models');
+// tests: CHORD_FEATURE_MODEL_URL fetches the files from another address (a local stand-in for GitHub)
+const modelUrl = (name) => (process.env.CHORD_FEATURE_MODEL_URL ? process.env.CHORD_FEATURE_MODEL_URL.replace(/\/?$/, '/') + name : MODEL_FILES[name].url);
+const modelDownloads = new Map(); // name -> promise of the finished file
+
+function sendFile(file, size, res) {
+  res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size, 'Cache-Control': 'no-store' });
+  fs.createReadStream(file).on('error', (e) => res.destroy(e)).pipe(res);
+}
+
+async function serveModel(name, res) {
+  const m = MODEL_FILES[name], dest = path.join(modelDir(), name);
+  const fail = (status, text) => { if (!res.headersSent) { res.writeHead(status, { 'Content-Type': 'text/plain' }); res.end(text); } else res.destroy(); };
+  try { if ((await fs.promises.stat(dest)).size === m.size) { sendFile(dest, m.size, res); return; } } catch (e) { /* not kept yet */ }
+  if (modelDownloads.has(name)) {
+    try { await modelDownloads.get(name); sendFile(dest, m.size, res); } catch (e) { fail(502, String(e.message || e)); }
+    return;
+  }
+  let finish;
+  const done = new Promise((resolve, reject) => { finish = { resolve, reject }; });
+  done.catch(() => {});
+  modelDownloads.set(name, done);
+  const tmp = dest + '.part';
+  try {
+    const up = await net.fetch(modelUrl(name), { cache: 'no-store' }); // follows GitHub's redirect; the system's proxy settings apply
+    if (!up.ok || !up.body) throw new Error('GitHub answered ' + up.status);
+    await fs.promises.mkdir(modelDir(), { recursive: true });
+    const out = fs.createWriteStream(tmp), hash = crypto.createHash('sha256'), reader = up.body.getReader();
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': m.size, 'Cache-Control': 'no-store' });
+    let got = 0;
+    for (;;) {
+      const { done: end, value } = await reader.read();
+      if (end) break;
+      got += value.length;
+      hash.update(value);
+      const buf = Buffer.from(value);
+      if (!out.write(buf)) await new Promise((r) => out.once('drain', r));
+      if (!res.destroyed) res.write(buf);
+    }
+    await new Promise((resolve, reject) => out.end((e) => (e ? reject(e) : resolve())));
+    if (got !== m.size || hash.digest('hex') !== m.sha256) throw new Error('the downloaded file isn’t the expected one');
+    await fs.promises.rename(tmp, dest);
+    res.end();
+    finish.resolve(dest);
+  } catch (e) {
+    fs.promises.rm(tmp, { force: true }).catch(() => {});
+    fail(502, String(e.message || e));
+    finish.reject(e);
+  } finally {
+    modelDownloads.delete(name);
+  }
+}
+
+ipcMain.handle('models:delete', async (e) => {
+  if (!fromApp(e)) return false;
+  await fs.promises.rm(modelDir(), { recursive: true, force: true });
+  return true;
+});
+
 function serve(port) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       let p;
       try { p = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); } catch (e) { res.writeHead(400); res.end(); return; }
+      if (p.startsWith('/downloads/') && MODEL_FILES[p.slice(11)]) { serveModel(p.slice(11), res); return; }
       if (p.endsWith('/')) p += 'index.html';
       const file = path.join(ROOT, path.normalize(p));
       if (!file.startsWith(ROOT + path.sep)) { res.writeHead(403); res.end(); return; }
@@ -168,6 +239,38 @@ ipcMain.handle('audio:save', async (e, bytes, opts) => {
   if (r.canceled || !r.filePath) return null;
   const target = /\.wav$/i.test(r.filePath) ? r.filePath : r.filePath + '.wav';
   await fs.promises.writeFile(target, bytes);
+  return { path: target };
+});
+
+// scores: MusicXML and MIDI through a save dialog, and the printed score as a PDF
+const SAVE_KINDS = {
+  musicxml: { title: 'Export the score', filter: { name: 'MusicXML', extensions: ['musicxml'] } },
+  midi: { title: 'Export MIDI', filter: { name: 'MIDI', extensions: ['mid'] } },
+};
+async function saveDialog(kind, name) {
+  const k = SAVE_KINDS[kind] || { title: 'Save the score as PDF', filter: { name: 'PDF', extensions: ['pdf'] } };
+  const ext = k.filter.extensions[0];
+  const clean = String(name || 'Chord Feature').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 150);
+  // tests: CHORD_FEATURE_SAVE_DIR saves there without asking
+  if (process.env.CHORD_FEATURE_SAVE_DIR) return path.join(process.env.CHORD_FEATURE_SAVE_DIR, clean + '.' + ext);
+  const r = await dialog.showSaveDialog(win, { title: k.title, defaultPath: path.join(app.getPath('documents'), clean + '.' + ext), filters: [k.filter] });
+  if (r.canceled || !r.filePath) return null;
+  return r.filePath.toLowerCase().endsWith('.' + ext) ? r.filePath : r.filePath + '.' + ext;
+}
+ipcMain.handle('file:save', async (e, bytes, opts) => {
+  if (!fromApp(e) || !(bytes instanceof Uint8Array) || bytes.length > 200e6 || !SAVE_KINDS[opts && opts.kind]) return null;
+  const target = await saveDialog(opts.kind, opts.name);
+  if (!target) return null;
+  await fs.promises.writeFile(target, bytes);
+  return { path: target };
+});
+ipcMain.handle('pdf:save', async (e, opts) => {
+  if (!fromApp(e) || !win) return null;
+  const target = await saveDialog('pdf', opts && opts.name);
+  if (!target) return null;
+  const letter = opts && opts.page === 'letter';
+  const pdf = await win.webContents.printToPDF({ pageSize: letter ? 'Letter' : 'A4', printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' } });
+  await fs.promises.writeFile(target, pdf);
   return { path: target };
 });
 

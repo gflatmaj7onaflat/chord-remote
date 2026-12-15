@@ -21,6 +21,7 @@ import { initDisclosures } from './disclose.js';
 import { initLicks } from './licks.js';
 import { initPedals } from './pedals.js';
 import { initWheel } from './wheel.js';
+import { initTranscribe } from './transcribe.js';
 
 const app = new Emitter();
 app.S = loadSettings();
@@ -240,19 +241,24 @@ async function openYouTube(text) {
 }
 
 // ------------------------------------------------------- per-recording state
-function snapshot() {
+function snapshot(forFile) {
   const m = app.media;
   const media = m.kind === 'youtube' ? { kind: 'youtube', id: m.id, url: m.url, name: m.name }
     : { kind: 'file', name: m.name, size: m.size, path: m.path || undefined, duration: +view.duration.toFixed(3) };
+  const T = app.transcription;
   return {
     media, doc: doc.data(),
     fx: { rate: P.rate, semis: P.semis, cents: P.cents, eq: app.fxState.eq, mix: app.fxState.mix, vol: app.fxState.vol, stems: app.stems.mix },
     view: { t0: +view.t0.toFixed(3), pps: +view.pps.toFixed(3) },
     selection: view.sel, loopOn: app.loopOn, position: +P.time().toFixed(3),
+    score: T ? T.settings : undefined,
+    // a project file carries the transcribed notes too (this browser keeps the rest)
+    transcription: forFile && T ? T.forProject() || undefined : undefined,
   };
 }
 function persistNow() { if (app.media) autoStore(fingerprint(app.media), snapshot()); }
 const schedulePersist = debounce(persistNow, 700);
+app.persist = schedulePersist;
 let pendingView = null;
 function restoreState(name) {
   const pending = app.pendingProject;
@@ -270,6 +276,7 @@ function restoreState(name) {
   app.applyEffects(true);
   if (fxPanel) fxPanel.render();
   app.stems.setMixState(fx.stems);
+  app.transcription.restore(st && st.score, pending && pending.transcription);
   app.loopOn = !(st && st.loopOn === false);
   pendingView = st || null;
   if (P.kind !== 'yt') applyPendingView();
@@ -326,7 +333,7 @@ setInterval(() => { if (P.playing()) persistNow(); }, 15000);
 async function saveProject(saveAs) {
   if (!app.media) { app.toast('Nothing to save', 'Open a recording first'); return; }
   try {
-    const where = await saveProjectFile(app, projectText(snapshot()), saveAs);
+    const where = await saveProjectFile(app, projectText(snapshot(true)), saveAs);
     if (where) app.toast('Project saved', String(where).split(/[\\/]/).pop());
   } catch (e) { app.toast('Couldn’t save', String(e.message || e)); }
 }
@@ -887,7 +894,19 @@ function bindSettings() {
   const sd = $('#stemDevice'); sd.value = S.stemDevice === 'cpu' ? 'cpu' : 'auto';
   sd.onchange = () => { S.stemDevice = sd.value; app.save(); };
   renderStemUsage();
+  renderNoteUsage();
 }
+function renderNoteUsage() {
+  const u = app.transcription ? app.transcription.usage() : { count: 0, bytes: 0 };
+  $('#noteUsage').textContent = u.count ? `Transcriptions are kept for ${u.count} recording${u.count === 1 ? '' : 's'} (${Math.max(1, Math.round(u.bytes / 1e6))} MB).` : 'No transcriptions kept yet.';
+  $('#notesClear').disabled = !u.count;
+}
+app.on('transcription', () => { if ($('#drawer').classList.contains('open')) renderNoteUsage(); });
+$('#notesClear').addEventListener('click', async () => {
+  await app.transcription.clearKept();
+  renderNoteUsage();
+  app.toast('Transcriptions deleted', 'The one on screen stays until you open another recording');
+});
 function renderStemUsage() {
   const u = stemStore.usage(), gb = (x) => (x >= 1e9 ? (x / 1e9).toFixed(1) + ' GB' : Math.round(x / 1e6) + ' MB');
   $('#stemUsage').textContent = u.count ? `Stems are kept for ${u.count} recording${u.count === 1 ? '' : 's'} (${gb(u.bytes)}), so they open instantly next time. The oldest go once they pass ${gb(stemStore.LIMIT)}.` : 'No stems kept yet.';
@@ -902,8 +921,10 @@ $('#stemsClear').addEventListener('click', async () => {
 });
 $('#modelClear').addEventListener('click', async () => {
   if (app.stems.job) { app.toast('Separating right now', 'Cancel it first, then delete the model'); return; }
-  const gone = await caches.delete('chord-remote-models-v1').catch(() => false);
-  app.toast(gone ? 'Model deleted' : 'No model downloaded', gone ? 'It downloads again the next time you separate stems' : '');
+  if (app.transcription.job) { app.toast('Transcribing right now', 'Stop it first, then delete the models'); return; }
+  let gone = await caches.delete('chord-remote-models-v1').catch(() => false);
+  if (app.desktop && app.desktop.deleteModels) gone = (await app.desktop.deleteModels().catch(() => false)) || gone;
+  app.toast(gone ? 'Models deleted' : 'No models downloaded', gone ? 'Each downloads again the next time it’s needed' : '');
 });
 $('#keysReset').addEventListener('click', () => keys.reset());
 $('#reset').addEventListener('click', () => {
@@ -949,6 +970,7 @@ function frame(now) {
     view.frame(now, t, playing);
     overview.frame(t);
     spec.frame(now);
+    app.transcription.frame(t);
     updatePlayIcon(playing);
     statusbar(now, t);
   }
@@ -982,6 +1004,7 @@ app.on('pedals', () => {
 });
 app.disclosures = initDisclosures();
 const spec = initSpectrum(app);
+initTranscribe(app);
 bindSettings(); renderPresets(); renderToolbar();
 setTab(S.tab === 'pedals' ? 'pedals' : 'track');
 requestAnimationFrame(frame);

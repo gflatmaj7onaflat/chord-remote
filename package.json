@@ -1,7 +1,7 @@
 {
   "name": "chord-feature",
   "productName": "Chord Feature",
-  "version": "0.6.6",
+  "version": "0.7.0",
   "description": "Slow-down, looping and transcription player with stem separation, controlled by chords and slides played on your instrument",
   "homepage": "https://github.com/gflatmaj7onaflat/chord-remote",
   "repository": {
@@ -32,13 +32,17 @@
     "test:apart": "node test/apart.js --n 30",
     "test:tuner": "node --no-warnings test/tuner.mjs && node --no-warnings test/polytune.mjs --n 12",
     "test:looper": "node --no-warnings test/looper.mjs",
-    "test:stems": "node --no-warnings test/stems.mjs"
+    "test:stems": "node --no-warnings test/stems.mjs",
+    "test:transcribe": "node --no-warnings test/transcribe.mjs",
+    "test:score": "node --no-warnings test/score.mjs"
   },
   "devDependencies": {
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "fft.js": "^4.0.4",
     "onnxruntime-web": "1.31.1",
+    "opensheetmusicdisplay": "^3.0.0",
     "signalsmith-stretch": "^1.3.2"
   },
   "build": {

@@ -137,9 +137,11 @@ export class WaveView extends Emitter {
 
   drawRoll(cx, W, y0, y1) {
     const app = this.app, roll = app.roll;
+    const tn = app.transcription && app.transcription.rollNotes ? app.transcription.rollNotes() : null;
     cx.fillStyle = C.roll; cx.fillRect(0, y0, W, y1 - y0);
     cx.fillStyle = C.rollEdge; cx.fillRect(0, y0, W, 1);
     cx.font = `600 11px ${FONT}`; cx.textBaseline = 'middle';
+    if (tn && tn.length) { this.drawNotes(cx, W, y0, y1, tn, roll); return; }
     if (!roll) {
       const p = app.rollProgress ? app.rollProgress() : null;
       cx.fillStyle = C.rulerText; cx.textAlign = 'center';
@@ -172,6 +174,50 @@ export class WaveView extends Emitter {
     // octave labels on the left
     cx.fillStyle = C.rulerText;
     for (let m = roll.lo; m <= roll.hi; m++) {
+      const mm = m + shift;
+      if (((mm % 12) + 12) % 12 === 0 && rh >= 4) cx.fillText(PCN[0] + (Math.floor(mm / 12) - 1), 4, yOf(m) + rh / 2);
+    }
+  }
+
+  /** The transcribed notes as bars (Score → Transcribe), over the guessed notes dimmed. */
+  drawNotes(cx, W, y0, y1, notes, roll) {
+    const app = this.app;
+    let lo = 127, hi = 0;
+    for (const n of notes) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; }
+    if (roll) { lo = Math.min(lo, roll.lo); hi = Math.max(hi, roll.hi); }
+    if (hi - lo < 14) { const c = Math.round((lo + hi) / 2); lo = c - 7; hi = c + 7; }
+    lo -= 1; hi += 1;
+    const PCN = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+    const shift = app.player.semis + ({ Bb: 2, Eb: 9, F: 7, '8va': 12 }[app.S.transpose] || 0);
+    const n = hi - lo + 1, rh = (y1 - y0 - 2) / n;
+    const yOf = (m) => y1 - (m - lo + 1) * rh;
+    for (let m = lo; m <= hi; m++) {
+      const pc = (((m + shift) % 12) + 12) % 12;
+      if ([1, 3, 6, 8, 10].includes(pc)) { cx.fillStyle = C.rollBlack; cx.fillRect(0, yOf(m), W, rh); }
+      if (pc === 0) { cx.fillStyle = C.rollOctave; cx.fillRect(0, Math.round(yOf(m) + rh), W, 1); }
+    }
+    const t0 = this.t0, t1 = t0 + this.visible;
+    if (roll) {
+      const hop = roll.hop, w = Math.max(1, hop * this.pps + 0.5);
+      const i0 = Math.max(0, Math.floor((t0 - roll.offset) / hop) - 1), i1 = Math.min(roll.frames.length, Math.ceil((t1 - roll.offset) / hop) + 1);
+      for (let i = i0; i < i1; i++) {
+        const f = roll.frames[i];
+        if (!f || !f.length) continue;
+        const x = this.x(roll.offset + i * hop - hop / 2);
+        for (const [m, st] of f) { cx.fillStyle = C.rollNote(0.06 + 0.16 * st); cx.fillRect(x, yOf(m) + 0.5, w, Math.max(1, rh - 1)); }
+      }
+    }
+    const h = Math.max(2, rh - 1);
+    for (const nt of notes) {
+      if (nt.t1 < t0 || nt.t0 > t1) continue;
+      const x0 = this.x(nt.t0), x1 = Math.max(x0 + 2, this.x(nt.t1)), y = yOf(nt.p) + 0.5;
+      cx.fillStyle = C.rollNote(0.45 + 0.5 * Math.min(1, nt.a * 1.4));
+      cx.fillRect(x0, y, x1 - x0, h);
+      cx.fillStyle = C.playhead;
+      cx.fillRect(x0, y, Math.min(2, x1 - x0), h);
+    }
+    cx.fillStyle = C.rulerText;
+    for (let m = lo; m <= hi; m++) {
       const mm = m + shift;
       if (((mm % 12) + 12) % 12 === 0 && rh >= 4) cx.fillText(PCN[0] + (Math.floor(mm / 12) - 1), 4, yOf(m) + rh / 2);
     }
