@@ -130,6 +130,25 @@ async def main():
             back = await wait_for(page, '!!T.score && T.meta && T.meta.engine === "muscriptor"', 20)
             check(back is not None and await T(page, 'T.score.parts.length') == 2, 'MuScriptor’s parts come back without transcribing again', back and round(back, 1))
 
+            print('one part out of them')
+            await page.select_option('#scInstr', 'g22')
+            one = await wait_for(page, '!!T.score && T.score.parts.length === 1', 10)
+            status = await page.inner_text('#scStatus')
+            check(one is not None and await T(page, 'T.score.parts[0].name') == 'Horn in F' and 'ranscribe again' not in status, 'choosing the horn alone narrows the score to it, with nothing to transcribe again', status[:90])
+            await page.select_option('#scInstr', 'g19')
+            gone = await wait_for(page, '!T.score && T.why === "parts"', 10)
+            msg, status = await page.inner_text('#scEmpty'), await page.inner_text('#scStatus')
+            check(gone is not None and 'didn’t write any notes as Trumpet in B♭' in msg and 'Horn in F (48)' in msg and 'Piano (' in msg and 'No bars' not in msg,
+                  'an instrument it didn’t write: the pane says so and what it did write (no talk of bars)', msg)
+            check('To hear Trumpet in B♭, choose Several…, tick it with everything else that plays' in status, 'and the status says how to hear it', status[-110:])
+            print('Several…: the ticks hold however the list closes')
+            await page.select_option('#scInstr', 'several'); await page.wait_for_selector('#pop .pop-list')
+            for v in ('22', '0', '19'): await page.click(f'#pop input[value="{v}"]')
+            await page.keyboard.press('Escape')
+            back = await wait_for(page, '!!T.score && T.score.parts.length === 2', 10)
+            check(back is not None and await T(page, 'T.settings.groups') == [0, 22] and await page.evaluate("() => document.querySelector('#scInstr').selectedOptions[0].textContent") == 'Piano, Horn in F',
+                  'ticked horn and piano, unticked trumpet, closed with Esc: both parts', await T(page, 'T.settings.groups'))
+
             print('stopping')
             await page.select_option('#scInstr', 'all')
             await page.click('#scGo')

@@ -125,7 +125,7 @@ export function initTranscribe(app) {
       const several = g && g.length > 1 ? `<option value="custom">${esc(g.map(PARTS.nameOf).join(', '))}</option>` : '';
       instrSel.innerHTML = '<option value="all">Every instrument</option>' + several + PARTS.CHOICES.map((c) => `<option value="g${c.id}">${esc(c.name)}</option>`).join('') + '<option value="several">Several…</option>';
       instrSel.value = !g || !g.length ? 'all' : g.length > 1 ? 'custom' : 'g' + g[0];
-      instrSel.title = 'The instruments to write: each becomes a part. Choosing them also tells MuScriptor what to listen for (transcribe again).';
+      instrSel.title = 'The instruments to write, each a part. MuScriptor listens for these when you transcribe, so choose every one that plays (Several…); then one of them alone narrows the score to it.';
     } else {
       instrSel.innerHTML = SC.INSTRUMENTS.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('');
       instrSel.value = T.settings.instrument;
@@ -168,9 +168,11 @@ export function initTranscribe(app) {
     const list = [...PARTS.CHOICES].sort((a, b) => (heardGroups.has(b.id) ? 1 : 0) - (heardGroups.has(a.id) ? 1 : 0) || a.name.localeCompare(b.name));
     app.pop.show(r.left, r.bottom, `<h4>Instruments to write</h4>
       <div class="pop-list">${list.map((c) => `<label class="check"><input type="checkbox" value="${c.id}"${on.has(c.id) ? ' checked' : ''}> ${esc(c.name)}${heardGroups.has(c.id) ? ' <span class="dim">heard</span>' : ''}</label>`).join('')}</div>
-      <p class="fx-note">Each becomes a part of the score. MuScriptor listens for just these when you transcribe again.</p>
+      <p class="fx-note">Each becomes a part of the score, and MuScriptor listens for these when you transcribe again. Tick every instrument that plays: it writes what it hears as one of those ticked.</p>
       <div class="row"><button type="button" data-all>Every instrument</button><button type="button" class="primary" data-ok>Done</button></div>`, (el) => {
-      el.querySelector('[data-ok]').onclick = () => { setGroups([...el.querySelectorAll('input:checked')].map((x) => +x.value)); app.pop.close(); };
+      const ticked = () => [...el.querySelectorAll('input:checked')].map((x) => +x.value);
+      el.querySelector('.pop-list').addEventListener('change', () => setGroups(ticked())); // closed any way, the ticks hold
+      el.querySelector('[data-ok]').onclick = () => { setGroups(ticked()); app.pop.close(); };
       el.querySelector('[data-all]').onclick = () => { setGroups(null); app.pop.close(); };
     });
     app.pop.onClose = () => instrOptions(); // closed without Done: the list shows what's chosen
@@ -279,11 +281,15 @@ export function initTranscribe(app) {
       const parts = T.score && T.score.parts ? T.score.parts : [];
       const count = (pt) => pt.src.length.toLocaleString('en');
       s = (parts.length ? parts.map((pt) => `${pt.name} ${count(pt)}`).join(', ') + ` notes${fromWhat()} (MuScriptor)` : `${T.notes.length} notes${fromWhat()} (MuScriptor)`) + swingNote();
-      const want = T.settings.groups, asked = T.meta.groups;
-      if (want && want.length && JSON.stringify(want) !== JSON.stringify(asked || null)) s += '. Transcribe again to listen for just these.';
+      // choosing some of what it wrote only narrows the score; an instrument it wasn't listening for (or, left
+      // to itself, didn't hear) needs another listen, told everything that plays: told only some of them,
+      // MuScriptor writes the others as those
+      const want = T.settings.groups || [], asked = T.meta.groups || [], heardG = new Set(T.notes.map((n) => n.g));
+      const missing = want.filter((g) => (asked.length ? !asked.includes(g) : !heardG.has(g)));
+      if (missing.length) s += `. To hear ${and(missing.map(PARTS.nameOf))}, choose Several…, tick ${missing.length > 1 ? 'them' : 'it'} with everything else that plays, and transcribe again`;
       else if (engine() === 'basic') s += '. Transcribe again to hear it with Basic Pitch.';
       // left to itself it can name an instrument wrongly (a horn as a voice); told what to expect, it rarely does
-      else if (!asked || !asked.length) s += '. Wrong instruments? Choose them under Instrument and transcribe again: it listens better when told.';
+      else if (!asked.length) s += '. Wrong instruments? Under Instrument, choose Several…, tick every one that plays, and transcribe again: it listens better when told.';
     } else if (T.notes) {
       const bars = T.score ? T.score.bars.length : 0;
       s = `${T.notes.length} notes${fromWhat()}` + (bars ? `, ${bars} bars` : '') + swingNote() + (T.fromProject ? ' (from the project file)' : '') + (engine() === 'muscriptor' && T.meta && !T.fromProject ? '. Transcribe again to hear every instrument with MuScriptor.' : '');
@@ -308,6 +314,17 @@ export function initTranscribe(app) {
     for (const el of [instrSel, keySel]) el.disabled = !!T.imported;
     empty();
   }
+  const and = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}` : xs[0] || '');
+  /** What MuScriptor wrote, as parts, whatever's chosen to show: [{ g, name, n }], most notes first. */
+  const heardParts = () => (T.notes && heardBy() === 'muscriptor' ? PARTS.partsOf(T.notes).map((pt) => ({ g: pt.g, name: pt.name, n: pt.notes.length })).sort((a, b) => b.n - a.n) : []);
+  /** The instruments chosen aren't in this transcription: say what is. */
+  function noParts() {
+    const chosen = T.settings.groups || [], asked = (T.meta && T.meta.groups) || [], heard = heardParts();
+    const told = chosen.some((g) => asked.includes(g)), them = chosen.length > 1 ? 'them' : 'it';
+    let m = `MuScriptor didn’t write any notes as ${and(chosen.map(PARTS.nameOf))} this time${told ? `, though it was listening for ${them}` : ''}.`;
+    if (heard.length) m += ` It wrote ${and(heard.map((h) => `${h.name} (${h.n.toLocaleString('en')})`))}: choose ${heard.length > 1 ? 'them' : 'it'} under Instrument, or Every instrument.${told ? ` It may have heard ${them} as one of those.` : ''}`;
+    return m;
+  }
   /** ' from the bass stem'; the whole mix goes without saying unless there are stems to choose from. */
   const fromWhat = () => (T.meta && T.meta.source !== 'mix' ? ` from the ${T.meta.source} stem` : stemChoices().length ? ' from the whole mix' : '');
   /** ', swung 2:1' when the score has swing in it. */
@@ -324,7 +341,12 @@ export function initTranscribe(app) {
     else if (T.imported) msg = T.imported.laid ? '' : 'The imported score needs bars to lie on: use Find bars, or add measure markers.';
     else if (P.kind !== 'audio') msg = 'Transcribing needs the recording’s audio: open it as a file.';
     else if (!T.notes && !T.job) msg = 'Transcribe hears the notes and writes them out on your bars. Without measure markers it finds the bars first.';
-    else if (T.notes && !T.score && !T.job) msg = T.notes.length ? 'No bars to write the notes on: add measure markers, or use Find bars.' : 'No notes heard. Try the sliders under Rhythm and notes, further right.';
+    else if (T.notes && !T.score && !T.job) {
+      msg = !T.notes.length ? 'No notes heard. Try the sliders under Rhythm and notes, further right.'
+        : T.why === 'parts' ? noParts()
+        : T.why === 'bars' ? 'No bars to write the notes on: add measure markers, or use Find bars.'
+        : 'Couldn’t write these notes on the bars.';
+    }
     el.textContent = msg;
     el.hidden = !msg;
   }
@@ -549,7 +571,7 @@ export function initTranscribe(app) {
 
   /** The score from the notes and the bars as they are now. */
   function rebuildNow() {
-    T.score = null; T.xml = '';
+    T.score = null; T.xml = ''; T.why = '';
     if (T.notes && T.notes.length && app.media) {
       const bars = doc.barGrid(app.view.duration);
       const shift = P.semis || 0; // the score shows what plays
@@ -559,8 +581,12 @@ export function initTranscribe(app) {
         if (heardBy() === 'muscriptor') {
           // every instrument it heard (or those chosen), each a part of its own
           const parts = PARTS.partsOf(notes, { only: s.groups });
+          T.why = !bars.length ? 'bars' : !parts.length ? 'parts' : '';
           T.score = bars.length && parts.length ? SC.buildScore(null, bars, { parts, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, swing: s.swing, title }) : null;
-        } else T.score = bars.length ? SC.buildScore(notes, bars, { instrument: s.instrument, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, swing: s.swing, single: s.single, title }) : null;
+        } else {
+          T.why = bars.length ? '' : 'bars';
+          T.score = bars.length ? SC.buildScore(notes, bars, { instrument: s.instrument, key: s.key, sub: s.sub, triplets: s.triplets, meter: s.meter, swing: s.swing, single: s.single, title }) : null;
+        }
         if (T.score) T.xml = SC.toMusicXML(T.score, { date: new Date().toISOString().slice(0, 10) });
       } catch (e) { console.error(e); T.error = 'Couldn’t write the score: ' + e.message; }
     }
