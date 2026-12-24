@@ -59,15 +59,52 @@ app.commandLine.appendSwitch('enable-unsafe-webgpu');
 // The graphics card on Linux: Chromium reaches it for WebGPU through Vulkan, and turns that on by itself only
 // for some cards (Intel's newer ones; NVIDIA's with a recent driver, under Wayland). For the others it takes
 // Vulkan switched on for the whole window, under X11 (XWayland), which the Graphics card setting does at the
-// next start. A start that way that never gets as far as a drawn window goes back to the usual way.
+// next start. A start that way whose window doesn't come up goes back to the usual way and opens again (see
+// gpuGiveUp below), and `chord-feature --usual-graphics` starts the usual way whatever was set.
 const GPU_FILE = path.join(app.getPath('userData'), 'graphics.json');
 const readGpu = () => { try { return JSON.parse(fs.readFileSync(GPU_FILE, 'utf8')) || {}; } catch (e) { return {}; } };
 const writeGpu = (o) => { try { fs.mkdirSync(path.dirname(GPU_FILE), { recursive: true }); fs.writeFileSync(GPU_FILE, JSON.stringify(o)); } catch (e) { /* stays as it is */ } };
+const USUAL = '--usual-graphics';
+if (process.argv.includes(USUAL) && readGpu().mode === 'vulkan') writeGpu({ mode: 'auto' });
 const gpuPrefs = readGpu();
 let gpuMode = process.platform === 'linux' && gpuPrefs.mode === 'vulkan' ? 'vulkan' : 'auto';
 let gpuFailed = !!gpuPrefs.failed;
-if (gpuMode === 'vulkan' && gpuPrefs.trial >= 2) { gpuMode = 'auto'; gpuFailed = true; writeGpu({ mode: 'auto', failed: true }); }
-else if (gpuMode === 'vulkan' && gpuPrefs.trial === 1) writeGpu({ mode: 'vulkan', trial: 2 });
+let gpuWhy = gpuPrefs.why || '';
+// a first start with Vulkan that ended before its window came up (the whole app gone at once)
+if (gpuMode === 'vulkan' && gpuPrefs.trial >= 2) {
+  gpuMode = 'auto'; gpuFailed = true; gpuWhy = 'the app closed before its window came up';
+  writeGpu({ mode: 'auto', failed: true, why: gpuWhy });
+} else if (gpuMode === 'vulkan' && gpuPrefs.trial === 1) writeGpu({ ...gpuPrefs, trial: 2 });
+// Every start with Vulkan is watched until its window is up and drawn: if instead the graphics process stops,
+// no window comes up for a while, or the app is opened again meanwhile, it goes back to the usual way and opens
+// again at once. Waiting for the next start isn't enough: a start that hangs keeps the app's one-instance lock,
+// so opening it again would only find the hung one, with no window to show.
+const gpuWatch = gpuMode === 'vulkan';
+let gpuShown = false, gpuDrawn = false, gpuUp = false;
+function gpuGiveUp(why) {
+  if (!gpuWatch || gpuUp) return;
+  writeGpu({ mode: 'auto', failed: true, why });
+  app.relaunch({ args: process.argv.slice(1).filter((a) => a !== USUAL) });
+  app.exit(0);
+}
+function gpuCameUp() {
+  if (!gpuWatch || gpuUp || !gpuShown || !gpuDrawn) return;
+  // the card drew the usual way: if with Vulkan Chromium draws without it, that's worse, so go back
+  if (gpuPrefs.trial && gpuPrefs.before === 'enabled') {
+    let now = null;
+    try { now = app.getGPUFeatureStatus().gpu_compositing; } catch (e) { /* not known */ }
+    if (now && now !== 'enabled') return gpuGiveUp('with it, Chromium could only draw without the graphics card');
+  }
+  gpuUp = true;
+  if (gpuPrefs.trial) writeGpu({ mode: 'vulkan' }); // kept
+}
+if (gpuWatch) {
+  const GPU_WAIT_S = Number(process.env.CHORD_FEATURE_GPU_WAIT_S) || 30;
+  setTimeout(() => gpuGiveUp(`its window didn’t come up within ${GPU_WAIT_S} s`), GPU_WAIT_S * 1000);
+  app.on('child-process-gone', (e, d) => {
+    if (d.type === 'GPU') gpuGiveUp(`its graphics process stopped (${d.reason}${d.exitCode ? `, exit code ${d.exitCode}` : ''})`);
+  });
+}
 const features = ['SharedArrayBuffer'];
 if (gpuMode === 'vulkan') {
   features.push('Vulkan', 'VulkanFromANGLE');
@@ -146,18 +183,20 @@ ipcMain.handle('gpu:info', async (e) => {
   if (!fromApp(e)) return null;
   let device = null;
   try { const g = await app.getGPUInfo('basic'); device = (g.gpuDevice || []).find((d) => d.active) || (g.gpuDevice || [])[0] || null; } catch (err) { /* not known */ }
-  return { platform: process.platform, mode: gpuMode, failed: gpuFailed, status: app.getGPUFeatureStatus(), device };
+  return { platform: process.platform, mode: gpuMode, failed: gpuFailed, why: gpuWhy, status: app.getGPUFeatureStatus(), device };
 });
-// the window came up drawn: a start with Vulkan worked
+// the page has drawn frames: with the window shown, a start with Vulkan worked
 ipcMain.handle('gpu:ok', (e) => {
   if (!fromApp(e)) return false;
-  const p = readGpu();
-  if (gpuMode === 'vulkan' && p.trial) writeGpu({ mode: 'vulkan' });
+  gpuDrawn = true;
+  gpuCameUp();
   return true;
 });
 ipcMain.handle('gpu:mode', (e, mode) => {
   if (!fromApp(e) || process.platform !== 'linux') return false;
-  writeGpu(mode === 'vulkan' ? { mode: 'vulkan', trial: 1 } : { mode: 'auto' });
+  let before = null; // how Chromium draws now, to compare with
+  try { before = app.getGPUFeatureStatus().gpu_compositing || null; } catch (err) { /* not known */ }
+  writeGpu(mode === 'vulkan' ? { mode: 'vulkan', trial: 1, before } : { mode: 'auto' });
   app.relaunch();
   app.quit();
   return true;
@@ -348,7 +387,9 @@ function createWindow() {
       backgroundThrottling: false, // keep loop timing exact when the window is behind your DAW
     },
   });
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { win.show(); gpuShown = true; gpuCameUp(); });
+  // a first paint that never says so: show it anyway (with Vulkan, the watch above decides instead)
+  if (!gpuWatch) setTimeout(() => { if (win && !win.isDestroyed() && !win.isVisible()) win.show(); }, 10000);
   // links leave the app for the normal browser
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -371,7 +412,12 @@ if (carried === 'running') {
   app.quit();
 } else {
   app.on('second-instance', () => {
+    // opened again while a start with Vulkan hasn't come up: it isn't going to; start over the usual way
+    // (--usual-graphics from a second start has already been written for the next start). A moment later, so
+    // that the second start hears back first and leaves this one to open again
+    if (gpuWatch && !gpuUp) { setTimeout(() => gpuGiveUp('it was opened again before its window came up'), 100); return; }
     if (!win) return;
+    if (!win.isVisible()) win.show();
     if (win.isMinimized()) win.restore();
     win.focus();
   });

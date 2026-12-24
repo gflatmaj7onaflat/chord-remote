@@ -42,7 +42,7 @@ export function initGpu(app) {
     else if (linux && mode === 'vulkan') text = 'Still out of reach with Vulkan switched on. Check that your card’s Vulkan driver is installed (vulkan-radeon for AMD, vulkan-intel for Intel, nvidia-utils for NVIDIA), then start the app again.';
     else if (linux) text = 'Out of reach: Chromium, which the app runs in, leaves WebGPU off for this card on Linux, so stems and bars run on the processor. Switching Vulkan on reaches most cards.';
     else text = 'Out of reach: stems and bars run on the processor.';
-    if (info && info.failed && mode !== 'vulkan') text += ' (The last start with Vulkan didn’t come up, so the app went back to the usual way.)';
+    if (info && info.failed && mode !== 'vulkan') text += ` (The last start with Vulkan didn’t work${info.why ? `: ${esc(info.why)}` : ''}. The app went back to the usual way.)`;
     st.innerHTML = text;
     // what Chromium itself says, for telling someone else what's going on
     const fs = info && info.status, dev = info && info.device;
